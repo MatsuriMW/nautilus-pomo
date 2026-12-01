@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="440" viewBox="0 0 1280 440" fill="none">
+  <defs>
+    <clipPath id="cardClip">
+      <rect x="0" y="0" width="1280" height="440" rx="28" />
+    </clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="1280" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1c1d24" />
+      <stop offset="55%" stop-color="#191a21" />
+      <stop offset="100%" stop-color="#14151c" />
+    </linearGradient>
+    <radialGradient id="glowCoral" cx="980" cy="175" r="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ef5b5b" stop-opacity="0.20" />
+      <stop offset="60%" stop-color="#ef5b5b" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#ef5b5b" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glowGold" cx="1040" cy="295" r="290" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d4a472" stop-opacity="0.18" />
+      <stop offset="62%" stop-color="#d4a472" stop-opacity="0.03" />
+      <stop offset="100%" stop-color="#d4a472" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glowSage" cx="890" cy="290" r="260" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6fa892" stop-opacity="0.15" />
+      <stop offset="65%" stop-color="#6fa892" stop-opacity="0.02" />
+      <stop offset="100%" stop-color="#6fa892" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <g clip-path="url(#cardClip)">
+    <!-- Background -->
+    <rect width="1280" height="440" fill="url(#bg)" />
+    <rect width="1280" height="440" fill="url(#glowCoral)" />
+    <rect width="1280" height="440" fill="url(#glowGold)" />
+    <rect width="1280" height="440" fill="url(#glowSage)" />
+
+    <!-- Subtle architectural grid lines -->
+    <line x1="824" y1="36" x2="824" y2="404" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1" />
+    <line x1="68" y1="354" x2="790" y2="354" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1" />
+
+    <!-- Subtle crosshair registration marks -->
+    <g stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5" stroke-linecap="round">
+      <path d="M726 56 v12 M720 62 h12" />
+      <path d="M792 316 v12 M786 322 h12" />
+      <path d="M1208 66 v10 M1203 71 h10" />
+    </g>
+
+    <!-- Top kicker -->
+    <text x="68" y="80" fill="#ef5b5b" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="600" letter-spacing="3">— POMODORO · LADDER · D8 ARENA</text>
+
+    <!-- Main display wordmark -->
+    <text x="64" y="172" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="68" font-weight="900" letter-spacing="-1.8">NAUTILUS POMO</text>
+    <rect x="646" y="154" width="20" height="18" rx="2" fill="#ef5b5b" />
+
+    <!-- Tagline -->
+    <text x="68" y="236" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="32" font-weight="700" letter-spacing="-0.4">
+      <tspan fill="#ffffff">Focus earns coins. </tspan><tspan fill="#ef5b5b">Roll the d8 to climb.</tspan>
+    </text>
+
+    <!-- Subtitle -->
+    <text x="68" y="280" fill="#9ea4b3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16.5" font-weight="400">A minimalist status-bar Pomodoro with an 8-tier rank ladder, prestige crowns, and a d8 dice arena.</text>
+    <text x="68" y="308" fill="#9ea4b3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16.5" font-weight="400">Syncs seamlessly with Nautilus Spiral ([#A] 1.5× &amp; up-next tasks), or runs standalone with daily-note logging.</text>
+
+    <!-- Bottom metadata strip -->
+    <text x="68" y="388" fill="#777d8c" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="500" letter-spacing="1.2">· STATUS BAR &amp; PILL   · 8-TIER LADDER   · D8 ARENA   · NAUTILUS SPIRAL SYNC   · MIT</text>
+
+    <!-- Right side: Chrono-Dial + Gold Coin + 2x4 d8 Multiplier Strip -->
+    <g transform="translate(954, 156)">
+      <!-- 12 bezel ticks -->
+      <g stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5" stroke-linecap="round">
+        <line x1="0" y1="-82" x2="0" y2="-74" />
+        <line x1="41" y1="-71" x2="37" y2="-64" />
+        <line x1="71" y1="-41" x2="64" y2="-37" />
+        <line x1="82" y1="0" x2="74" y2="0" />
+        <line x1="71" y1="41" x2="64" y2="37" />
+        <line x1="41" y1="71" x2="37" y2="64" />
+        <line x1="0" y1="82" x2="0" y2="74" />
+        <line x1="-41" y1="71" x2="-37" y2="64" />
+        <line x1="-71" y1="41" x2="-64" y2="37" />
+        <line x1="-82" y1="0" x2="-74" y2="0" />
+        <line x1="-71" y1="-41" x2="-64" y2="-37" />
+        <line x1="-41" y1="-71" x2="-37" y2="-64" />
+      </g>
+      <!-- Dial track & active progress arc -->
+      <circle r="62" stroke="#ffffff" stroke-opacity="0.09" stroke-width="8" />
+      <path d="M 0 -62 A 62 62 0 1 1 -53.7 31" stroke="#ef5b5b" stroke-width="8" stroke-linecap="round" />
+      <circle cx="-53.7" cy="31" r="4.5" fill="#ffffff" />
+      <circle r="44" fill="#181921" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1" />
+      <text x="0" y="5" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="18" font-weight="700" text-anchor="middle">25:00</text>
+      <text x="0" y="21" fill="#76b394" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" letter-spacing="1.4" text-anchor="middle">FOCUS</text>
+    </g>
+
+    <!-- Rank & Gold Coin Emblem beside the dial -->
+    <g transform="translate(1078, 84)">
+      <rect x="0" y="0" width="122" height="142" rx="14" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1" />
+      <circle cx="61" cy="48" r="24" fill="#d4a472" fill-opacity="0.16" stroke="#d4a472" stroke-width="2" />
+      <circle cx="61" cy="48" r="16" stroke="#d4a472" stroke-opacity="0.45" stroke-width="1.2" />
+      <text x="61" y="53" fill="#f3c98b" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="800" text-anchor="middle">+25</text>
+      <text x="61" y="96" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" text-anchor="middle">454 COINS</text>
+      <text x="61" y="116" fill="#d4a472" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="600" letter-spacing="0.8" text-anchor="middle">HERALD V · 2 TICKETS</text>
+    </g>
+
+    <!-- Stylized 2x4 d8 Multiplier Strip -->
+    <g transform="translate(884, 248)">
+      <!-- Row 1: Losses -->
+      <rect x="0" y="0" width="74" height="40" rx="8" fill="#ef5b5b" fill-opacity="0.10" stroke="#ef5b5b" stroke-opacity="0.28" />
+      <text x="12" y="24" fill="#9ea4b3" font-family="ui-monospace, monospace" font-size="11">1</text>
+      <text x="58" y="24" fill="#ef5b5b" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" text-anchor="end">-4x</text>
+
+      <rect x="82" y="0" width="74" height="40" rx="8" fill="#ef5b5b" fill-opacity="0.08" stroke="#ef5b5b" stroke-opacity="0.24" />
+      <text x="94" y="24" fill="#9ea4b3" font-family="ui-monospace, monospace" font-size="11">2</text>
+      <text x="140" y="24" fill="#ef5b5b" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" text-anchor="end">-2x</text>
+
+      <rect x="164" y="0" width="74" height="40" rx="8" fill="#ef5b5b" fill-opacity="0.06" stroke="#ef5b5b" stroke-opacity="0.20" />
+      <text x="176" y="24" fill="#9ea4b3" font-family="ui-monospace, monospace" font-size="11">3</text>
+      <text x="222" y="24" fill="#ef5b5b" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" text-anchor="end">-1x</text>
+
+      <rect x="246" y="0" width="74" height="40" rx="8" fill="#ef5b5b" fill-opacity="0.05" stroke="#ef5b5b" stroke-opacity="0.18" />
+      <text x="256" y="24" fill="#9ea4b3" font-family="ui-monospace, monospace" font-size="11">4</text>
+      <text x="308" y="24" fill="#ef5b5b" font-family="ui-monospace, monospace" font-size="11" font-weight="700" text-anchor="end">-0.5x</text>
+
+      <!-- Row 2: Wins -->
+      <rect x="0" y="48" width="74" height="40" rx="8" fill="#6fa892" fill-opacity="0.06" stroke="#6fa892" stroke-opacity="0.22" />
+      <text x="10" y="72" fill="#9ea4b3" font-family="ui-monospace, monospace" font-size="11">5</text>
+      <text x="64" y="72" fill="#76b394" font-family="ui-monospace, monospace" font-size="11" font-weight="700" text-anchor="end">+0.5x</text>
+
+      <rect x="82" y="48" width="74" height="40" rx="8" fill="#6fa892" fill-opacity="0.08" stroke="#6fa892" stroke-opacity="0.26" />
+      <text x="94" y="72" fill="#9ea4b3" font-family="ui-monospace, monospace" font-size="11">6</text>
+      <text x="140" y="72" fill="#76b394" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" text-anchor="end">+1x</text>
+
+      <rect x="164" y="48" width="74" height="40" rx="8" fill="#6fa892" fill-opacity="0.10" stroke="#6fa892" stroke-opacity="0.30" />
+      <text x="176" y="72" fill="#9ea4b3" font-family="ui-monospace, monospace" font-size="11">7</text>
+      <text x="222" y="72" fill="#76b394" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" text-anchor="end">+2x</text>
+
+      <rect x="246" y="48" width="74" height="40" rx="8" fill="#6fa892" fill-opacity="0.20" stroke="#76b394" stroke-width="1.5" />
+      <text x="258" y="72" fill="#ffffff" font-family="ui-monospace, monospace" font-size="11" font-weight="700">8</text>
+      <text x="306" y="72" fill="#9de0bc" font-family="ui-monospace, monospace" font-size="11.5" font-weight="800" text-anchor="end">+4x</text>
+    </g>
+
+    <!-- Status pill -->
+    <rect x="932" y="362" width="212" height="32" rx="8" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1" />
+    <circle cx="951" cy="378" r="3.5" fill="#76b394" />
+    <text x="964" y="382" fill="#d0d5e0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" letter-spacing="1.4">NAUTILUS POMO // READY</text>
+
+    <!-- Far right vertical micro-label -->
+    <text x="1252" y="220" fill="#ffffff" fill-opacity="0.18" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" letter-spacing="2.2" text-anchor="middle" transform="rotate(-90 1252 220)">OBSIDIAN PLUGIN · COMPANION &amp; STANDALONE</text>
+  </g>
+</svg>

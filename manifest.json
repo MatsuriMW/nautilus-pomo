@@ -1,7 +1,7 @@
 {
   "id": "nautilus-pomo",
   "name": "Nautilus Pomo",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minAppVersion": "1.4.0",
   "description": "Minimalist status-bar Pomodoro timer with a ladder rank, prestige crowns, and 8-sided dice game. Works standalone or synced with Nautilus Spiral.",
   "author": "MatsuriMW",

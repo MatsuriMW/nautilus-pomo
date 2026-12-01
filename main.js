@@ -1,4 +1,4 @@
-/* Nautilus Pomo 0.1.0 — built from src/ by `npm run build` */
+/* Nautilus Pomo 0.2.0 — built from src/ by `npm run build` */
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
