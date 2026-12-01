@@ -864,8 +864,6 @@ class NautilusPomoSettingTab extends PluginSettingTab {
 
     const data = this.plugin.getData();
 
-    containerEl.createEl("h2", { text: tr("settingsTitle") });
-
     new Setting(containerEl)
       .setName(tr("settingDataSource"))
       .setDesc(tr("settingDataSourceDesc"))

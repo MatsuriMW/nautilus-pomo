@@ -1,4 +1,4 @@
-/* Nautilus Pomo 0.2.0 — built from src/ by `npm run build` */
+/* Nautilus Pomo 0.2.1 — built from src/ by `npm run build` */
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -1094,8 +1094,8 @@ var MESSAGES = {
   en: {
     pluginName: "Nautilus Pomo",
     cmdOpenModal: "Open Nautilus Pomo",
-    cmdToggle: "Start / Pause Pomodoro",
-    cmdSwitchPhase: "Switch Work / Break",
+    cmdToggle: "Start / pause Pomodoro",
+    cmdSwitchPhase: "Switch work / break",
     cmdReset: "Reset Pomodoro",
     cmdSyncSpiral: "Sync Nautilus Spiral now",
     cmdToggleFloating: "Toggle floating mini timer",
@@ -1128,14 +1128,14 @@ var MESSAGES = {
     diceArenaTitle: "d8 Arena",
     prestigeReadyTag: "Ready to prestige",
     achievements: "Achievements",
-    currentRank: "Current Rank",
+    currentRank: "Current rank",
     totalLabel: "Total",
     progressToNext: "Progress to next",
     maxRankReached: "Max rank reached — ready to prestige!",
     prestigeTeaser: "Reach {rank} (8,500 coins) to unlock Prestige 👑",
     prestigeBtn: "Prestige for a Crown 👑",
     prestigedNotice: "Prestiged! Earned Crown #{crowns}.",
-    rollTheDice: "Roll the Dice",
+    rollTheDice: "Roll the dice",
     diceSubtitleBalanced: "+1 ticket / {unit}m focus (partials count) · +1 daily first bonus · 25% max bet",
     diceSubtitleClassic: "Classic mode · unlimited rolls · up to 100% all-in",
     ticketsLeft: "{n} tickets",
@@ -1145,24 +1145,24 @@ var MESSAGES = {
     noCoinsHint: "Focus to earn coins first — your first session today grants 2 tickets!",
     betPlaceholder: "Bet ({min}–{max})",
     rollBtn: "Roll!",
-    viewMore: "View More",
+    viewMore: "View more",
     backBtn: "Back",
     focusVsDice: "Focus +{focus} / Dice {dice}",
     rollWinBanner: "You rolled {roll} ({mult}x)! Won +{delta} coins.",
     rollLossBanner: "You rolled {roll} ({mult}x)! Lost {delta} coins.",
     rollInvalidBet: "Enter a bet between 1 and {max}.",
-    rankLadder: "Rank Ladder",
+    rankLadder: "Rank ladder",
     colRank: "Rank",
     colStar: "Star",
     colCoinsReq: "Coins range",
-    rollLogTitle: "Activity & Logs",
-    tabRollLog: "🎲 Roll Log",
-    tabFocusLog: "🍅 Focus Log",
+    rollLogTitle: "Activity & logs",
+    tabRollLog: "🎲 Roll log",
+    tabFocusLog: "🍅 Focus log",
     statRolls: "Rolls",
-    statWinRate: "Win Rate",
-    statBestWorst: "Best / Worst",
+    statWinRate: "Win rate",
+    statBestWorst: "Best / worst",
     statStreak: "Streak",
-    leverageTrend: "Leverage Trend",
+    leverageTrend: "Leverage trend",
     noRollsYet: "No dice rolls yet.",
     noFocusYet: "No focus sessions recorded yet.",
     todayFocusSummary: "Today: {mins}m · +{coins} coins · {sessions} sessions",
@@ -1183,7 +1183,7 @@ var MESSAGES = {
     partialWorkNotice: "Partial focus logged: +{coins} coins",
     partialWorkTicketNotice: "Partial focus logged: +{coins} coins · +{tickets} ticket(s)!",
     partialWorkProgressNotice: "Partial focus logged: +{coins} coins · ticket progress {prog}/{unit}m",
-    dailyNoteMissingNotice: "Today's Daily Note was not found; skipped write-back.",
+    dailyNoteMissingNotice: "Today's daily note was not found; skipped write-back.",
     statusTooltip: "Click timer: Start/Pause · Click coins: Open Game · Right-click: Work/Break · Shift+Click: Reset",
     statusTooltipSpiral: "Synced with Nautilus Spiral · Click timer: Start/Stop · Click coins: Open Game",
     settingsTitle: "Nautilus Pomo Settings",
@@ -1225,8 +1225,8 @@ var MESSAGES = {
     settingShowRankDesc: "Display current rank icon next to your coin count in the status bar.",
     settingFloatingWidget: "Floating mini timer pill",
     settingFloatingWidgetDesc: "Keep a draggable mini timer visible over Obsidian panes.",
-    settingWriteDailyNote: "Write completed sessions to Daily Note",
-    settingWriteDailyNoteDesc: "Enabled by default in standalone mode: append `- 🍅 HH:MM–HH:MM Task Xm` to today's existing Daily Note.",
+    settingWriteDailyNote: "Write completed sessions to daily note",
+    settingWriteDailyNoteDesc: "Enabled by default in standalone mode: append `- 🍅 HH:MM–HH:MM Task Xm` to today's existing daily note.",
     settingResetData: "Reset save data",
     settingResetDataDesc: "Clear coins, crowns, tickets, and roll/focus history back to zero.",
     btnResetData: "Reset all data",
@@ -4032,7 +4032,6 @@ var NautilusPomoSettingTab = class extends import_obsidian5.PluginSettingTab {
     containerEl.empty();
     this.confirmReset = false;
     const data = this.plugin.getData();
-    containerEl.createEl("h2", { text: tr("settingsTitle") });
     new import_obsidian5.Setting(containerEl).setName(tr("settingDataSource")).setDesc(tr("settingDataSourceDesc")).addDropdown(
       (dd) => dd.addOption("standalone", tr("optStandalone")).addOption("spiral-pomodoro", tr("optSpiralPomo")).addOption("spiral-all", tr("optSpiralAll")).setValue(data.settings.dataSource).onChange(async (val) => {
         const prev = data.settings.dataSource;
