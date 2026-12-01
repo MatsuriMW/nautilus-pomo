@@ -1,5 +1,6 @@
 import { formatCountdown } from "../engine/timer.ts";
 import type { FloatingPos, PomoGameData, TimerPhase, TimerStatus } from "../types.ts";
+import { attachLucide, createCoinSvg, createGripSvg } from "./icons.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const RING_R = 6;
@@ -10,6 +11,7 @@ export interface FloatingPillHandlers {
   onSwitchPhase: () => void;
   onReset: () => void;
   onOpenModal: () => void;
+  onClose: () => void;
   onSavePosition: (pos: FloatingPos) => void;
 }
 
@@ -26,7 +28,8 @@ export class PomoFloatingPill {
   private ringProgressEl: SVGCircleElement;
   private timeEl: HTMLElement;
   private taskEl: HTMLElement;
-  private coinEl: HTMLElement;
+  private coinTextEl: HTMLElement;
+  private closeBtn: HTMLElement;
   private handlers: FloatingPillHandlers;
   private pulseTimer: number | null = null;
   private dragging = false;
@@ -42,6 +45,9 @@ export class PomoFloatingPill {
 
     this.el = document.body.createDiv({ cls: "np-floating-pill" });
     this.applyPosition(pos);
+
+    const grip = this.el.createSpan({ cls: "np-float-grip" });
+    grip.appendChild(createGripSvg());
 
     const timerGroup = this.el.createSpan({ cls: "np-float-timer" });
     const svg = document.createElementNS(SVG_NS, "svg");
@@ -69,11 +75,23 @@ export class PomoFloatingPill {
     this.taskEl = this.el.createSpan({ cls: "np-float-task", text: "" });
     this.taskEl.hide();
 
-    const metaGroup = this.el.createSpan({ cls: "np-status-meta" });
-    this.coinEl = metaGroup.createSpan({ cls: "np-status-coins", text: "🪙 0" });
+    const metaGroup = this.el.createSpan({ cls: "np-status-meta np-coin-inline" });
+    metaGroup.appendChild(createCoinSvg(12));
+    this.coinTextEl = metaGroup.createSpan({ cls: "np-status-coins", text: "0" });
+
+    this.closeBtn = this.el.createEl("button", { cls: "np-float-close" });
+    attachLucide(this.closeBtn, "x", "np-lucide-xs");
+    this.closeBtn.addEventListener("pointerdown", (evt: PointerEvent) => {
+      evt.stopPropagation();
+    });
+    this.closeBtn.addEventListener("click", (evt: MouseEvent) => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      this.handlers.onClose();
+    });
 
     this.el.addEventListener("pointerdown", (evt: PointerEvent) => {
-      if (evt.button !== 0) return;
+      if (evt.button !== 0 || this.closeBtn.contains(evt.target as Node)) return;
       this.dragging = true;
       this.didMove = false;
       this.dragStartX = evt.clientX;
@@ -142,7 +160,7 @@ export class PomoFloatingPill {
     this.el.toggleClass("is-break", view.phase === "break");
 
     this.timeEl.setText(formatCountdown(view.remainingMs));
-    this.coinEl.setText(`🪙 ${data.state.coins}`);
+    this.coinTextEl.setText(String(data.state.coins));
 
     const cleanTask = view.taskLabel.trim();
     if (cleanTask) {
@@ -179,14 +197,14 @@ export class PomoFloatingPill {
     if (pos) {
       this.applyClampedCoords(pos.x, pos.y);
     } else {
-      const defaultX = Math.max(16, window.innerWidth - 220);
+      const defaultX = Math.max(16, window.innerWidth - 230);
       const defaultY = 48;
       this.applyClampedCoords(defaultX, defaultY);
     }
   }
 
   private applyClampedCoords(x: number, y: number): void {
-    const maxX = Math.max(8, window.innerWidth - (this.el.offsetWidth || 160) - 8);
+    const maxX = Math.max(8, window.innerWidth - (this.el.offsetWidth || 180) - 8);
     const maxY = Math.max(8, window.innerHeight - (this.el.offsetHeight || 36) - 8);
     const cx = Math.min(maxX, Math.max(8, Math.round(x)));
     const cy = Math.min(maxY, Math.max(8, Math.round(y)));

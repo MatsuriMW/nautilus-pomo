@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createDefaultData } from "../src/types.ts";
 import { awardFocus, canRollDice, computeRollStats, getMaxBet, prestigeForCrown, rollDice } from "../src/engine/game.ts";
-import { resolveRank } from "../src/engine/ranks.ts";
+import { getRankLadder, resolveRank } from "../src/engine/ranks.ts";
 
 describe("rank ladder", () => {
   it("resolves exact boundary thresholds and 454 coins as Herald V (54/100)", () => {
@@ -44,6 +44,16 @@ describe("rank ladder", () => {
     assert.equal(res.ok, true);
     assert.equal(data.state.coins, 0);
     assert.equal(data.state.crowns, 1);
+  });
+
+  it("provides valid hex tier colors for every step in both themes", () => {
+    for (const theme of ["classic", "minimalist"] as const) {
+      const ladder = getRankLadder(theme);
+      assert.equal(ladder.length, 36);
+      for (const step of ladder) {
+        assert.match(step.color, /^#[0-9a-f]{6}$/i);
+      }
+    }
   });
 });
 

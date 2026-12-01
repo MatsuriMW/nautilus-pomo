@@ -1,7 +1,8 @@
 import { formatCountdown } from "../engine/timer.ts";
-import { resolveRank, formatRankLabel } from "../engine/ranks.ts";
+import { formatRankLabel, resolveRank } from "../engine/ranks.ts";
 import { isZhLocale, tr } from "../i18n.ts";
 import type { PomoGameData, TimerPhase, TimerStatus } from "../types.ts";
+import { createCoinSvg, createCrownSvg, createRankCrestSvg } from "./icons.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const RING_R = 6;
@@ -26,10 +27,11 @@ export class PomoStatusBar {
   private rootEl: HTMLElement;
   private ringProgressEl: SVGCircleElement;
   private timeEl: HTMLElement;
-  private coinEl: HTMLElement;
+  private coinTextEl: HTMLElement;
   private rankEl: HTMLElement;
   private tooltipAttached = false;
   private pulseTimer: number | null = null;
+  private lastCrestSig = "";
 
   constructor(containerEl: HTMLElement, handlers: StatusBarHandlers) {
     this.rootEl = containerEl;
@@ -59,9 +61,12 @@ export class PomoStatusBar {
 
     this.timeEl = this.rootEl.createSpan({ cls: "np-status-time", text: "25:00" });
     this.rootEl.createSpan({ cls: "np-status-sep", text: "·" });
+
     const metaGroup = this.rootEl.createSpan({ cls: "np-status-meta" });
-    this.coinEl = metaGroup.createSpan({ cls: "np-status-coins", text: "🪙 0" });
-    this.rankEl = metaGroup.createSpan({ cls: "np-status-rank", text: "" });
+    const coinWrap = metaGroup.createSpan({ cls: "np-coin-inline" });
+    coinWrap.appendChild(createCoinSvg(12));
+    this.coinTextEl = coinWrap.createSpan({ cls: "np-status-coins", text: "0" });
+    this.rankEl = metaGroup.createSpan({ cls: "np-status-rank" });
 
     metaGroup.addEventListener("click", (evt: MouseEvent) => {
       evt.preventDefault();
@@ -122,13 +127,22 @@ export class PomoStatusBar {
     this.rootEl.toggleClass("is-break", view.phase === "break");
 
     this.timeEl.setText(formatCountdown(view.remainingMs));
-    this.coinEl.setText(`🪙 ${data.state.coins}`);
+    this.coinTextEl.setText(String(data.state.coins));
 
     if (data.settings.showRankInStatusBar) {
       const rank = resolveRank(data.state.coins, data.settings.rankTheme);
       const label = formatRankLabel(rank, isZhLocale());
-      const crownText = data.state.crowns > 0 ? ` 👑×${data.state.crowns}` : "";
-      this.rankEl.setText(`${rank.icon}${crownText}`);
+      const sig = `${rank.tierIndex}|${rank.color}|${data.state.crowns}`;
+      if (sig !== this.lastCrestSig) {
+        this.lastCrestSig = sig;
+        this.rankEl.empty();
+        this.rankEl.appendChild(createRankCrestSvg(rank.tierIndex, rank.color, 13));
+        if (data.state.crowns > 0) {
+          const crownWrap = this.rankEl.createSpan({ cls: "np-crown-inline" });
+          crownWrap.appendChild(createCrownSvg(11));
+          crownWrap.createSpan({ text: String(data.state.crowns) });
+        }
+      }
       this.rankEl.setAttribute("aria-label", label);
       this.rankEl.show();
     } else {

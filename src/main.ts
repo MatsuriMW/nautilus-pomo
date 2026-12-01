@@ -164,6 +164,11 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
           onSwitchPhase: () => this.switchPhase(),
           onReset: () => this.resetTimer(),
           onOpenModal: () => this.openGameModal(),
+          onClose: () => {
+            this.dataModel.settings.floatingWidget = false;
+            this.syncFloatingPill();
+            void this.saveAndRefresh();
+          },
           onSavePosition: (pos) => {
             this.dataModel.state.floatingPos = pos;
             void this.saveData(this.dataModel);

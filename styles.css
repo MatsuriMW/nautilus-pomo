@@ -1,5 +1,51 @@
 /* Nautilus Pomo — Obsidian-native light/dark styles */
 
+.np-lucide,
+.np-lucide-sm,
+.np-lucide-xs,
+.np-lucide-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.np-lucide-title svg {
+  width: 17px;
+  height: 17px;
+  color: var(--interactive-accent);
+}
+
+.np-lucide-sm svg {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+}
+
+.np-lucide-xs svg {
+  width: 13px;
+  height: 13px;
+}
+
+.np-svg-coin,
+.np-svg-crown,
+.np-svg-crest,
+.np-svg-grip {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.np-coin-inline,
+.np-crown-inline,
+.np-inline-label,
+.np-rank-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Status Bar */
 .np-status-pill {
   display: inline-flex;
   align-items: center;
@@ -61,12 +107,15 @@
 .np-status-coins,
 .np-status-rank {
   font-size: var(--font-ui-smaller);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
 }
 
 .np-status-meta {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   padding: 1px 4px;
   border-radius: var(--radius-s);
 }
@@ -90,26 +139,41 @@
   border-color: var(--interactive-accent);
 }
 
-/* Floating mini timer pill */
+/* Frosted Floating Mini Timer Pill */
 .np-floating-pill {
   position: fixed;
   z-index: 45;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
+  gap: 7px;
+  padding: 5px 9px;
   border-radius: 999px;
-  background: var(--background-primary);
+  background: color-mix(in srgb, var(--background-primary) 82%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--background-modifier-border);
-  box-shadow: var(--shadow-s);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
   cursor: grab;
   user-select: none;
   font-variant-numeric: tabular-nums;
   touch-action: none;
+  transition: box-shadow 150ms ease, border-color 150ms ease;
+}
+
+.np-floating-pill:hover {
+  border-color: var(--background-modifier-border-hover);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
 }
 
 .np-floating-pill:active {
   cursor: grabbing;
+}
+
+.np-float-grip {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-faint);
+  opacity: 0.75;
 }
 
 .np-floating-pill.is-running .np-status-ring-fg {
@@ -139,6 +203,32 @@
   white-space: nowrap;
 }
 
+.np-floating-pill .np-float-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  color: var(--text-muted);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.np-floating-pill:hover .np-float-close {
+  opacity: 0.75;
+}
+
+.np-floating-pill .np-float-close:hover {
+  opacity: 1;
+  background: var(--background-modifier-hover);
+}
+
 /* Modal */
 .np-game-modal .modal-content {
   padding-top: 8px;
@@ -149,12 +239,19 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  padding-right: 30px;
   margin-bottom: 12px;
+}
+
+.np-modal-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
 }
 
 .np-modal-title {
   margin: 0;
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 600;
 }
 
@@ -164,32 +261,43 @@
   gap: 6px;
 }
 
-.np-pin-btn {
-  padding: 4px 8px;
+.np-game-modal .np-pin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border-radius: 999px;
   border: 1px solid var(--background-modifier-border);
   background: var(--background-secondary);
+  color: var(--text-muted);
   cursor: pointer;
-  font-size: 12px;
-  opacity: 0.65;
+  box-shadow: none;
 }
 
-.np-pin-btn.is-pinned {
-  opacity: 1;
+.np-game-modal .np-pin-btn.is-pinned {
+  color: var(--interactive-accent);
   border-color: var(--interactive-accent);
+  background: rgba(var(--interactive-accent-rgb), 0.1);
 }
 
-.np-timer-pill {
+.np-game-modal .np-timer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   padding: 4px 10px;
+  height: 28px;
   border-radius: 999px;
   border: 1px solid var(--background-modifier-border);
   background: var(--background-secondary);
   cursor: pointer;
+  box-shadow: none;
 }
 
-.np-timer-pill.is-running {
+.np-game-modal .np-timer-pill.is-running {
   border-color: var(--interactive-accent);
   color: var(--interactive-accent);
 }
@@ -209,13 +317,16 @@
   gap: 8px;
 }
 
-.np-card-title {
+.np-card-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-weight: 600;
   font-size: 13.5px;
   margin-bottom: 8px;
 }
 
-.np-card-head-row .np-card-title {
+.np-card-head-row .np-card-title-row {
   margin-bottom: 2px;
 }
 
@@ -249,7 +360,7 @@
 }
 
 .np-num-input {
-  width: 72px;
+  width: 68px;
   text-align: center;
 }
 
@@ -261,6 +372,9 @@
 }
 
 .np-spiral-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12.5px;
   font-weight: 500;
   color: var(--interactive-accent);
@@ -287,26 +401,39 @@
   margin-bottom: 8px;
 }
 
+/* Tier-colored Achievements */
+.np-ach-card {
+  --np-tier-color: var(--interactive-accent);
+}
+
+.np-ach-card .np-lucide-sm svg {
+  color: var(--np-tier-color);
+}
+
 .np-rank-pill {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 12px;
+  padding: 8px 12px;
   border-radius: var(--radius-s);
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
+  background: color-mix(in srgb, var(--np-tier-color) 9%, var(--background-primary));
+  border: 1px solid color-mix(in srgb, var(--np-tier-color) 28%, var(--background-modifier-border));
+  border-left: 3px solid var(--np-tier-color);
   margin-bottom: 10px;
 }
 
 .np-rank-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   font-weight: 600;
   font-size: 13.5px;
 }
 
 .np-rank-stars {
   color: #eab308;
-  letter-spacing: 1px;
+  letter-spacing: 1.5px;
   font-size: 13px;
 }
 
@@ -323,6 +450,24 @@
   font-variant-numeric: tabular-nums;
 }
 
+.np-delta-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  margin-right: 4px;
+}
+
+.np-delta-pill.is-pos {
+  background: rgba(34, 197, 94, 0.16);
+  color: var(--color-green);
+}
+
+.np-delta-pill.is-neg {
+  background: rgba(239, 68, 68, 0.16);
+  color: var(--color-red);
+}
+
 .np-progress-track {
   width: 100%;
   height: 7px;
@@ -335,8 +480,8 @@
 .np-progress-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--interactive-accent);
-  transition: width 200ms ease;
+  background: var(--np-tier-color);
+  transition: width 240ms ease, background-color 240ms ease;
 }
 
 .np-prestige-row {
@@ -346,12 +491,20 @@
 }
 
 .np-prestige-teaser {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   margin-top: 8px;
   font-size: 11.5px;
   color: var(--text-muted);
 }
 
-.np-btn {
+/* Scoped buttons (high specificity so Obsidian theme buttons don't gray out CTAs) */
+.np-game-modal button.np-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   padding: 5px 12px;
   border-radius: var(--radius-s);
   cursor: pointer;
@@ -359,24 +512,39 @@
   font-weight: 500;
 }
 
-.np-btn-primary {
-  background: var(--interactive-accent);
+.np-game-modal button.np-btn-primary {
+  background-color: var(--interactive-accent);
   color: var(--text-on-accent);
-}
-
-.np-btn-ghost {
-  background: transparent;
-  border: 1px solid var(--background-modifier-border);
-  color: var(--text-normal);
-}
-
-.np-btn-prestige {
-  background: #f59e0b;
-  color: #111827;
+  border: 1px solid transparent;
   font-weight: 600;
 }
 
+.np-game-modal button.np-btn-primary:hover:not(:disabled) {
+  background-color: var(--interactive-accent-hover);
+}
+
+.np-game-modal button.np-btn-ghost {
+  background: transparent;
+  border: 1px solid var(--background-modifier-border);
+  color: var(--text-normal);
+  box-shadow: none;
+}
+
+.np-game-modal button.np-btn-ghost:hover:not(:disabled) {
+  background: var(--background-modifier-hover);
+}
+
+.np-game-modal button.np-btn-prestige {
+  background: #f59e0b;
+  color: #111827;
+  font-weight: 600;
+  border: none;
+}
+
 .np-ticket-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 11.5px;
   padding: 2px 8px;
   border-radius: 999px;
@@ -387,6 +555,103 @@
 .np-ticket-badge.has-tickets {
   color: var(--interactive-accent);
   border-color: var(--interactive-accent);
+}
+
+/* 8-Slot Odds Strip & Feedback */
+.np-odds-strip {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.np-odds-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 2px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--background-modifier-border);
+  font-variant-numeric: tabular-nums;
+  transition: transform 90ms ease, border-color 90ms ease, background-color 90ms ease;
+}
+
+.np-odds-slot.is-neg {
+  background: rgba(239, 68, 68, 0.06);
+}
+
+.np-odds-slot.is-pos {
+  background: rgba(34, 197, 94, 0.06);
+}
+
+.np-odds-face {
+  font-size: 10px;
+  color: var(--text-muted);
+  line-height: 1.1;
+}
+
+.np-odds-mult {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.np-odds-slot.is-neg .np-odds-mult {
+  color: var(--color-red);
+}
+
+.np-odds-slot.is-pos .np-odds-mult {
+  color: var(--color-green);
+}
+
+.np-odds-slot.is-sweep {
+  transform: translateY(-2px) scale(1.04);
+  border-color: var(--interactive-accent);
+  background: rgba(var(--interactive-accent-rgb), 0.18);
+  box-shadow: 0 2px 8px rgba(var(--interactive-accent-rgb), 0.25);
+}
+
+.np-odds-slot.is-landed-win {
+  border-color: var(--color-green);
+  background: rgba(34, 197, 94, 0.22);
+  transform: scale(1.04);
+}
+
+.np-odds-slot.is-landed-loss {
+  border-color: var(--color-red);
+  background: rgba(239, 68, 68, 0.22);
+  transform: scale(1.04);
+}
+
+@keyframes np-big-win-glow {
+  0% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.25);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+  }
+}
+
+@keyframes np-big-loss-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  40% { transform: translateX(5px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(3px); }
+}
+
+.np-dice-card.is-big-win {
+  border-color: #f59e0b;
+  animation: np-big-win-glow 900ms ease-out;
+}
+
+.np-dice-card.is-big-loss {
+  border-color: rgba(239, 68, 68, 0.5);
+  animation: np-big-loss-shake 240ms ease-in-out;
 }
 
 .np-dice-controls {
@@ -408,17 +673,25 @@
   margin-bottom: 6px;
 }
 
-.np-chip {
+.np-game-modal button.np-chip {
   font-size: 11px;
-  padding: 2px 8px;
+  padding: 2px 9px;
+  height: auto;
   border-radius: var(--radius-s);
   border: 1px solid var(--background-modifier-border);
   background: var(--background-primary);
   cursor: pointer;
+  box-shadow: none;
 }
 
-.np-chip:hover:not(:disabled) {
+.np-game-modal button.np-chip:hover:not(:disabled) {
   background: var(--background-modifier-hover);
+}
+
+.np-game-modal button.np-chip.is-selected {
+  border-color: var(--interactive-accent);
+  color: var(--interactive-accent);
+  background: rgba(var(--interactive-accent-rgb), 0.12);
 }
 
 .np-dice-hint {
@@ -455,9 +728,49 @@
   border: 1px solid rgba(239, 68, 68, 0.35);
 }
 
+/* Collapsible Rank Ladder */
+.np-ladder-card {
+  padding: 8px 14px;
+}
+
+.np-game-modal button.np-ladder-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.np-ladder-toggle .np-card-title-row {
+  margin-bottom: 0;
+}
+
+.np-ladder-toggle-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.np-ladder-chevron {
+  transition: transform 150ms ease;
+}
+
+.np-ladder-toggle.is-expanded .np-ladder-chevron {
+  transform: rotate(180deg);
+}
+
 .np-ladder-scroll {
-  max-height: 156px;
+  max-height: 168px;
   overflow-y: auto;
+  scroll-padding-top: 34px;
+  margin-top: 8px;
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-s);
   background: var(--background-primary);
@@ -474,6 +787,14 @@
   font-size: 12px;
 }
 
+.np-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--background-primary);
+  box-shadow: inset 0 -1px 0 var(--background-modifier-border);
+}
+
 .np-table th,
 .np-table td {
   padding: 6px 10px;
@@ -487,8 +808,13 @@
 }
 
 .np-table tr.is-current-rank {
-  background: rgba(var(--interactive-accent-rgb), 0.16);
+  background: rgba(var(--interactive-accent-rgb), 0.14);
   font-weight: 600;
+}
+
+/* Trend Chart + Instant Tooltip */
+.np-trend-wrap {
+  position: relative;
 }
 
 .np-trend-box {
@@ -517,7 +843,7 @@
 .np-trend-zero {
   stroke: var(--color-green);
   stroke-width: 1.2;
-  opacity: 0.8;
+  opacity: 0.85;
 }
 
 .np-trend-axis-label {
@@ -540,6 +866,32 @@
 
 .np-trend-dot-neg {
   fill: var(--color-red);
+}
+
+.np-chart-tooltip {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  padding: 3px 8px;
+  border-radius: var(--radius-s);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: var(--shadow-s);
+  z-index: 5;
+}
+
+.np-chart-tooltip.is-pos {
+  color: var(--color-green);
+  border-color: rgba(34, 197, 94, 0.45);
+}
+
+.np-chart-tooltip.is-neg {
+  color: var(--color-red);
+  border-color: rgba(239, 68, 68, 0.45);
 }
 
 .np-odds-line {
@@ -582,7 +934,7 @@
   margin-bottom: 10px;
 }
 
-.np-tab {
+.np-game-modal button.np-tab {
   flex: 1;
   padding: 6px 10px;
   border-radius: var(--radius-s);
@@ -591,9 +943,10 @@
   cursor: pointer;
   font-size: 12.5px;
   font-weight: 500;
+  box-shadow: none;
 }
 
-.np-tab.is-active {
+.np-game-modal button.np-tab.is-active {
   background: var(--interactive-accent);
   color: var(--text-on-accent);
   border-color: var(--interactive-accent);

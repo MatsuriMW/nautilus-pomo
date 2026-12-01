@@ -1,18 +1,11 @@
 import type { RankThemeId } from "../types.ts";
 
-export interface RankTierSpec {
-  name: string;
-  zhName: string;
-  icon: string;
-  stars: number;
-  thresholds: number[];
-}
-
 export interface RankStep {
   tierIndex: number;
   tierName: string;
   zhTierName: string;
   icon: string;
+  color: string;
   star: number;
   romanStar: string;
   minCoins: number;
@@ -38,6 +31,17 @@ const LADDER_THRESHOLDS: ReadonlyArray<{ stars: number; thresholds: number[] }> 
   { stars: 5, thresholds: [6750, 7100, 7450, 7800, 8150] },
   { stars: 1, thresholds: [8500] },
 ];
+
+const TIER_COLORS = [
+  "#64748b", // Tier 0: slate
+  "#b47b44", // Tier 1: bronze
+  "#2f9e6f", // Tier 2: emerald
+  "#3b82f6", // Tier 3: cobalt
+  "#8b5cf6", // Tier 4: violet
+  "#d97706", // Tier 5: amber
+  "#e11d48", // Tier 6: crimson
+  "#ca8a04", // Tier 7: gold
+] as const;
 
 const THEME_LABELS: Record<RankThemeId, ReadonlyArray<{ name: string; zhName: string; icon: string }>> = {
   classic: [
@@ -71,6 +75,7 @@ export function getRankLadder(theme: RankThemeId = "classic"): RankStep[] {
   for (let tierIdx = 0; tierIdx < LADDER_THRESHOLDS.length; tierIdx++) {
     const spec = LADDER_THRESHOLDS[tierIdx];
     const label = labels[tierIdx];
+    const color = TIER_COLORS[tierIdx] ?? TIER_COLORS[0];
     for (let s = 0; s < spec.thresholds.length; s++) {
       const star = s + 1;
       steps.push({
@@ -78,6 +83,7 @@ export function getRankLadder(theme: RankThemeId = "classic"): RankStep[] {
         tierName: label.name,
         zhTierName: label.zhName,
         icon: label.icon,
+        color,
         star,
         romanStar: spec.stars === 1 ? "" : ROMAN_STARS[star],
         minCoins: spec.thresholds[s],

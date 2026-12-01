@@ -24,7 +24,7 @@ __export(main_exports, {
   default: () => NautilusPomoPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian4 = require("obsidian");
+var import_obsidian5 = require("obsidian");
 
 // src/bridge/daily-note.ts
 var import_obsidian = require("obsidian");
@@ -389,6 +389,24 @@ var LADDER_THRESHOLDS = [
   { stars: 5, thresholds: [6750, 7100, 7450, 7800, 8150] },
   { stars: 1, thresholds: [8500] }
 ];
+var TIER_COLORS = [
+  "#64748b",
+  // Tier 0: slate
+  "#b47b44",
+  // Tier 1: bronze
+  "#2f9e6f",
+  // Tier 2: emerald
+  "#3b82f6",
+  // Tier 3: cobalt
+  "#8b5cf6",
+  // Tier 4: violet
+  "#d97706",
+  // Tier 5: amber
+  "#e11d48",
+  // Tier 6: crimson
+  "#ca8a04"
+  // Tier 7: gold
+];
 var THEME_LABELS = {
   classic: [
     { name: "Herald", zhName: "先锋", icon: "⚔️" },
@@ -417,6 +435,7 @@ function getRankLadder(theme = "classic") {
   for (let tierIdx = 0; tierIdx < LADDER_THRESHOLDS.length; tierIdx++) {
     const spec = LADDER_THRESHOLDS[tierIdx];
     const label = labels[tierIdx];
+    const color = TIER_COLORS[tierIdx] ?? TIER_COLORS[0];
     for (let s = 0; s < spec.thresholds.length; s++) {
       const star = s + 1;
       steps.push({
@@ -424,6 +443,7 @@ function getRankLadder(theme = "classic") {
         tierName: label.name,
         zhTierName: label.zhName,
         icon: label.icon,
+        color,
         star,
         romanStar: spec.stars === 1 ? "" : ROMAN_STARS[star],
         minCoins: spec.thresholds[s],
@@ -1090,8 +1110,228 @@ function nonNegInt(value, fallback) {
   return Math.max(0, Math.floor(n));
 }
 
-// src/ui/floating-pill.ts
+// src/ui/icons.ts
+var import_obsidian3 = require("obsidian");
 var SVG_NS = "http://www.w3.org/2000/svg";
+function attachLucide(parent, iconName, cls = "np-lucide") {
+  const span = parent.createSpan({ cls });
+  (0, import_obsidian3.setIcon)(span, iconName);
+  return span;
+}
+function createCoinSvg(size = 13) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("class", "np-svg-coin");
+  const outer = document.createElementNS(SVG_NS, "circle");
+  outer.setAttribute("cx", "8");
+  outer.setAttribute("cy", "8");
+  outer.setAttribute("r", "6.8");
+  outer.setAttribute("fill", "#f7cf68");
+  outer.setAttribute("stroke", "#d4961a");
+  outer.setAttribute("stroke-width", "1.4");
+  svg.appendChild(outer);
+  const inner = document.createElementNS(SVG_NS, "circle");
+  inner.setAttribute("cx", "8");
+  inner.setAttribute("cy", "8");
+  inner.setAttribute("r", "4.3");
+  inner.setAttribute("fill", "none");
+  inner.setAttribute("stroke", "#d4961a");
+  inner.setAttribute("stroke-width", "0.9");
+  inner.setAttribute("opacity", "0.65");
+  svg.appendChild(inner);
+  const highlight = document.createElementNS(SVG_NS, "path");
+  highlight.setAttribute("d", "M5.3 5.2 A4 4 0 0 1 10.6 4.8");
+  highlight.setAttribute("fill", "none");
+  highlight.setAttribute("stroke", "#fff8dc");
+  highlight.setAttribute("stroke-width", "1.1");
+  highlight.setAttribute("stroke-linecap", "round");
+  svg.appendChild(highlight);
+  return svg;
+}
+function createCrownSvg(size = 13) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("class", "np-svg-crown");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", "M2 12.2L1.5 5.2L5.1 8L8 3.3L10.9 8L14.5 5.2L14 12.2Z");
+  path.setAttribute("fill", "#f5b82e");
+  path.setAttribute("stroke", "#c28408");
+  path.setAttribute("stroke-width", "1.1");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.appendChild(path);
+  const base = document.createElementNS(SVG_NS, "rect");
+  base.setAttribute("x", "2.4");
+  base.setAttribute("y", "12.6");
+  base.setAttribute("width", "11.2");
+  base.setAttribute("height", "1.5");
+  base.setAttribute("rx", "0.6");
+  base.setAttribute("fill", "#d99b10");
+  svg.appendChild(base);
+  return svg;
+}
+function createRankCrestSvg(tierIndex, color, size = 16) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("class", "np-svg-crest");
+  const makeEl = (tag, attrs) => {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      el.setAttribute(k, v);
+    }
+    svg.appendChild(el);
+    return el;
+  };
+  switch (tierIndex) {
+    case 0:
+      makeEl("path", {
+        d: "M3.5 9.5L8 4.5L12.5 9.5",
+        fill: "none",
+        stroke: color,
+        "stroke-width": "1.9",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round"
+      });
+      makeEl("path", {
+        d: "M5 12.2L8 9L11 12.2",
+        fill: "none",
+        stroke: color,
+        "stroke-width": "1.5",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+        opacity: "0.65"
+      });
+      break;
+    case 1:
+      makeEl("path", {
+        d: "M8 2L13 4V8.2C13 11.2 10.9 13.4 8 14.3C5.1 13.4 3 11.2 3 8.2V4L8 2Z",
+        fill: color,
+        "fill-opacity": "0.18",
+        stroke: color,
+        "stroke-width": "1.5",
+        "stroke-linejoin": "round"
+      });
+      break;
+    case 2:
+      makeEl("polygon", {
+        points: "8,1.8 14,8 8,14.2 2,8",
+        fill: color,
+        "fill-opacity": "0.2",
+        stroke: color,
+        "stroke-width": "1.5",
+        "stroke-linejoin": "round"
+      });
+      makeEl("circle", { cx: "8", cy: "8", r: "1.6", fill: color });
+      break;
+    case 3:
+      makeEl("path", {
+        d: "M8 1.5L9.8 6.2L14.5 8L9.8 9.8L8 14.5L6.2 9.8L1.5 8L6.2 6.2Z",
+        fill: color,
+        "fill-opacity": "0.22",
+        stroke: color,
+        "stroke-width": "1.4",
+        "stroke-linejoin": "round"
+      });
+      break;
+    case 4:
+      makeEl("polygon", {
+        points: "8,1.8 13.4,4.9 13.4,11.1 8,14.2 2.6,11.1 2.6,4.9",
+        fill: color,
+        "fill-opacity": "0.2",
+        stroke: color,
+        "stroke-width": "1.5",
+        "stroke-linejoin": "round"
+      });
+      makeEl("polygon", {
+        points: "8,4.6 10.8,8 8,11.4 5.2,8",
+        fill: color,
+        "fill-opacity": "0.75"
+      });
+      break;
+    case 5:
+      makeEl("polygon", {
+        points: "8,1.8 14,12.8 2,12.8",
+        fill: color,
+        "fill-opacity": "0.22",
+        stroke: color,
+        "stroke-width": "1.5",
+        "stroke-linejoin": "round"
+      });
+      makeEl("line", {
+        x1: "8",
+        y1: "2",
+        x2: "8",
+        y2: "12.8",
+        stroke: color,
+        "stroke-width": "1.2",
+        opacity: "0.7"
+      });
+      break;
+    case 6:
+      makeEl("circle", {
+        cx: "8",
+        cy: "8",
+        r: "3.4",
+        fill: color,
+        "fill-opacity": "0.28",
+        stroke: color,
+        "stroke-width": "1.5"
+      });
+      makeEl("path", {
+        d: "M8 1.4V3.1M8 12.9V14.6M1.4 8H3.1M12.9 8H14.6M3.3 3.3L4.5 4.5M11.5 11.5L12.7 12.7M12.7 3.3L11.5 4.5M4.5 11.5L3.3 12.7",
+        stroke: color,
+        "stroke-width": "1.4",
+        "stroke-linecap": "round"
+      });
+      break;
+    default:
+      makeEl("path", {
+        d: "M2.2 12L1.8 5L5.2 7.8L8 3L10.8 7.8L14.2 5L13.8 12Z",
+        fill: color,
+        "fill-opacity": "0.3",
+        stroke: color,
+        "stroke-width": "1.4",
+        "stroke-linejoin": "round"
+      });
+      makeEl("line", {
+        x1: "2.5",
+        y1: "13.5",
+        x2: "13.5",
+        y2: "13.5",
+        stroke: color,
+        "stroke-width": "1.5",
+        "stroke-linecap": "round"
+      });
+      break;
+  }
+  return svg;
+}
+function createGripSvg() {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 8 14");
+  svg.setAttribute("width", "7");
+  svg.setAttribute("height", "12");
+  svg.setAttribute("class", "np-svg-grip");
+  for (const cx of [2, 6]) {
+    for (const cy of [3, 7, 11]) {
+      const dot = document.createElementNS(SVG_NS, "circle");
+      dot.setAttribute("cx", String(cx));
+      dot.setAttribute("cy", String(cy));
+      dot.setAttribute("r", "1");
+      dot.setAttribute("fill", "currentColor");
+      svg.appendChild(dot);
+    }
+  }
+  return svg;
+}
+
+// src/ui/floating-pill.ts
+var SVG_NS2 = "http://www.w3.org/2000/svg";
 var RING_R = 6;
 var RING_CIRC = 2 * Math.PI * RING_R;
 var PomoFloatingPill = class {
@@ -1106,17 +1346,19 @@ var PomoFloatingPill = class {
     this.handlers = handlers;
     this.el = document.body.createDiv({ cls: "np-floating-pill" });
     this.applyPosition(pos);
+    const grip = this.el.createSpan({ cls: "np-float-grip" });
+    grip.appendChild(createGripSvg());
     const timerGroup = this.el.createSpan({ cls: "np-float-timer" });
-    const svg = document.createElementNS(SVG_NS, "svg");
+    const svg = document.createElementNS(SVG_NS2, "svg");
     svg.setAttribute("viewBox", "0 0 16 16");
     svg.setAttribute("class", "np-status-ring");
-    const bgCircle = document.createElementNS(SVG_NS, "circle");
+    const bgCircle = document.createElementNS(SVG_NS2, "circle");
     bgCircle.setAttribute("cx", "8");
     bgCircle.setAttribute("cy", "8");
     bgCircle.setAttribute("r", String(RING_R));
     bgCircle.setAttribute("class", "np-status-ring-bg");
     svg.appendChild(bgCircle);
-    this.ringProgressEl = document.createElementNS(SVG_NS, "circle");
+    this.ringProgressEl = document.createElementNS(SVG_NS2, "circle");
     this.ringProgressEl.setAttribute("cx", "8");
     this.ringProgressEl.setAttribute("cy", "8");
     this.ringProgressEl.setAttribute("r", String(RING_R));
@@ -1128,10 +1370,21 @@ var PomoFloatingPill = class {
     this.timeEl = timerGroup.createSpan({ cls: "np-status-time", text: "25:00" });
     this.taskEl = this.el.createSpan({ cls: "np-float-task", text: "" });
     this.taskEl.hide();
-    const metaGroup = this.el.createSpan({ cls: "np-status-meta" });
-    this.coinEl = metaGroup.createSpan({ cls: "np-status-coins", text: "🪙 0" });
+    const metaGroup = this.el.createSpan({ cls: "np-status-meta np-coin-inline" });
+    metaGroup.appendChild(createCoinSvg(12));
+    this.coinTextEl = metaGroup.createSpan({ cls: "np-status-coins", text: "0" });
+    this.closeBtn = this.el.createEl("button", { cls: "np-float-close" });
+    attachLucide(this.closeBtn, "x", "np-lucide-xs");
+    this.closeBtn.addEventListener("pointerdown", (evt) => {
+      evt.stopPropagation();
+    });
+    this.closeBtn.addEventListener("click", (evt) => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      this.handlers.onClose();
+    });
     this.el.addEventListener("pointerdown", (evt) => {
-      if (evt.button !== 0) return;
+      if (evt.button !== 0 || this.closeBtn.contains(evt.target)) return;
       this.dragging = true;
       this.didMove = false;
       this.dragStartX = evt.clientX;
@@ -1192,7 +1445,7 @@ var PomoFloatingPill = class {
     this.el.toggleClass("is-paused", view.status === "paused");
     this.el.toggleClass("is-break", view.phase === "break");
     this.timeEl.setText(formatCountdown(view.remainingMs));
-    this.coinEl.setText(`🪙 ${data.state.coins}`);
+    this.coinTextEl.setText(String(data.state.coins));
     const cleanTask = view.taskLabel.trim();
     if (cleanTask) {
       this.taskEl.setText(cleanTask.length > 16 ? `${cleanTask.slice(0, 15)}…` : cleanTask);
@@ -1224,13 +1477,13 @@ var PomoFloatingPill = class {
     if (pos) {
       this.applyClampedCoords(pos.x, pos.y);
     } else {
-      const defaultX = Math.max(16, window.innerWidth - 220);
+      const defaultX = Math.max(16, window.innerWidth - 230);
       const defaultY = 48;
       this.applyClampedCoords(defaultX, defaultY);
     }
   }
   applyClampedCoords(x, y) {
-    const maxX = Math.max(8, window.innerWidth - (this.el.offsetWidth || 160) - 8);
+    const maxX = Math.max(8, window.innerWidth - (this.el.offsetWidth || 180) - 8);
     const maxY = Math.max(8, window.innerHeight - (this.el.offsetHeight || 36) - 8);
     const cx = Math.min(maxX, Math.max(8, Math.round(x)));
     const cy = Math.min(maxY, Math.max(8, Math.round(y)));
@@ -1240,7 +1493,7 @@ var PomoFloatingPill = class {
 };
 
 // src/ui/game-modal.ts
-var import_obsidian3 = require("obsidian");
+var import_obsidian4 = require("obsidian");
 
 // src/ui/sound.ts
 var sharedCtx = null;
@@ -1329,26 +1582,57 @@ function playPrestigeSound(enabled) {
 }
 
 // src/ui/trend-chart.ts
-var SVG_NS2 = "http://www.w3.org/2000/svg";
+var SVG_NS3 = "http://www.w3.org/2000/svg";
 function renderLeverageTrendSvg(container, historyNewestFirst) {
   container.empty();
+  container.addClass("np-trend-wrap");
   const recent = historyNewestFirst.slice(0, 30).reverse();
   const W = 440;
-  const H = 132;
+  const H = 140;
   const padL = 34;
   const padR = 14;
   const padT = 14;
   const padB = 14;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
-  const svg = document.createElementNS(SVG_NS2, "svg");
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  svg.setAttribute("class", "np-trend-svg");
   const yMap = (mult) => {
     const clamped = Math.max(-4, Math.min(4, mult));
     const ratio = (4 - clamped) / 8;
     return padT + ratio * plotH;
   };
+  const yZero = yMap(0);
+  const svg = document.createElementNS(SVG_NS3, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("class", "np-trend-svg");
+  const uid = Math.random().toString(36).slice(2, 8);
+  const defs = document.createElementNS(SVG_NS3, "defs");
+  const posGrad = document.createElementNS(SVG_NS3, "linearGradient");
+  posGrad.setAttribute("id", `np-pos-grad-${uid}`);
+  posGrad.setAttribute("x1", "0");
+  posGrad.setAttribute("y1", "0");
+  posGrad.setAttribute("x2", "0");
+  posGrad.setAttribute("y2", "1");
+  posGrad.appendChild(makeStop("0%", "#22c55e", "0.28"));
+  posGrad.appendChild(makeStop("100%", "#22c55e", "0.02"));
+  defs.appendChild(posGrad);
+  const negGrad = document.createElementNS(SVG_NS3, "linearGradient");
+  negGrad.setAttribute("id", `np-neg-grad-${uid}`);
+  negGrad.setAttribute("x1", "0");
+  negGrad.setAttribute("y1", "0");
+  negGrad.setAttribute("x2", "0");
+  negGrad.setAttribute("y2", "1");
+  negGrad.appendChild(makeStop("0%", "#ef4444", "0.02"));
+  negGrad.appendChild(makeStop("100%", "#ef4444", "0.28"));
+  defs.appendChild(negGrad);
+  const clipPos = document.createElementNS(SVG_NS3, "clipPath");
+  clipPos.setAttribute("id", `np-clip-pos-${uid}`);
+  clipPos.appendChild(makeRect(padL, padT, plotW, yZero - padT));
+  defs.appendChild(clipPos);
+  const clipNeg = document.createElementNS(SVG_NS3, "clipPath");
+  clipNeg.setAttribute("id", `np-clip-neg-${uid}`);
+  clipNeg.appendChild(makeRect(padL, yZero, plotW, H - padB - yZero));
+  defs.appendChild(clipNeg);
+  svg.appendChild(defs);
   const yLevels = [
     { val: 4, label: "+4x" },
     { val: 2, label: "+2x" },
@@ -1358,14 +1642,14 @@ function renderLeverageTrendSvg(container, historyNewestFirst) {
   ];
   for (const lvl of yLevels) {
     const y = yMap(lvl.val);
-    const line = document.createElementNS(SVG_NS2, "line");
+    const line = document.createElementNS(SVG_NS3, "line");
     line.setAttribute("x1", String(padL));
     line.setAttribute("x2", String(W - padR));
     line.setAttribute("y1", y.toFixed(1));
     line.setAttribute("y2", y.toFixed(1));
     line.setAttribute("class", lvl.isZero ? "np-trend-zero" : "np-trend-grid");
     svg.appendChild(line);
-    const text = document.createElementNS(SVG_NS2, "text");
+    const text = document.createElementNS(SVG_NS3, "text");
     text.setAttribute("x", String(padL - 6));
     text.setAttribute("y", (y + 3.5).toFixed(1));
     text.setAttribute("text-anchor", "end");
@@ -1373,6 +1657,8 @@ function renderLeverageTrendSvg(container, historyNewestFirst) {
     text.textContent = lvl.label;
     svg.appendChild(text);
   }
+  const tooltip = container.createDiv({ cls: "np-chart-tooltip" });
+  tooltip.hide();
   if (recent.length > 0) {
     const stepX = recent.length === 1 ? 0 : plotW / (recent.length - 1);
     const points = recent.map((rec, i) => ({
@@ -1381,7 +1667,7 @@ function renderLeverageTrendSvg(container, historyNewestFirst) {
       rec
     }));
     for (const pt of points) {
-      const vline = document.createElementNS(SVG_NS2, "line");
+      const vline = document.createElementNS(SVG_NS3, "line");
       vline.setAttribute("x1", pt.x.toFixed(1));
       vline.setAttribute("x2", pt.x.toFixed(1));
       vline.setAttribute("y1", String(padT));
@@ -1390,7 +1676,21 @@ function renderLeverageTrendSvg(container, historyNewestFirst) {
       svg.appendChild(vline);
     }
     if (points.length >= 2) {
-      const poly = document.createElementNS(SVG_NS2, "polyline");
+      const firstX = points[0].x.toFixed(1);
+      const lastX = points[points.length - 1].x.toFixed(1);
+      const lineSegs = points.map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+      const areaD = `M ${firstX} ${yZero.toFixed(1)} ${lineSegs} L ${lastX} ${yZero.toFixed(1)} Z`;
+      const areaPos = document.createElementNS(SVG_NS3, "path");
+      areaPos.setAttribute("d", areaD);
+      areaPos.setAttribute("fill", `url(#np-pos-grad-${uid})`);
+      areaPos.setAttribute("clip-path", `url(#np-clip-pos-${uid})`);
+      svg.appendChild(areaPos);
+      const areaNeg = document.createElementNS(SVG_NS3, "path");
+      areaNeg.setAttribute("d", areaD);
+      areaNeg.setAttribute("fill", `url(#np-neg-grad-${uid})`);
+      areaNeg.setAttribute("clip-path", `url(#np-clip-neg-${uid})`);
+      svg.appendChild(areaNeg);
+      const poly = document.createElementNS(SVG_NS3, "polyline");
       poly.setAttribute(
         "points",
         points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")
@@ -1399,30 +1699,68 @@ function renderLeverageTrendSvg(container, historyNewestFirst) {
       svg.appendChild(poly);
     }
     for (const pt of points) {
-      const circle = document.createElementNS(SVG_NS2, "circle");
+      const circle = document.createElementNS(SVG_NS3, "circle");
       circle.setAttribute("cx", pt.x.toFixed(1));
       circle.setAttribute("cy", pt.y.toFixed(1));
-      circle.setAttribute("r", Math.abs(pt.rec.multiplier) >= 4 || points.length <= 12 ? "3.2" : "2.2");
+      circle.setAttribute("r", Math.abs(pt.rec.multiplier) >= 4 || points.length <= 12 ? "3.2" : "2.4");
       circle.setAttribute("class", pt.rec.multiplier >= 0 ? "np-trend-dot-pos" : "np-trend-dot-neg");
-      const title = document.createElementNS(SVG_NS2, "title");
-      const sign = pt.rec.appliedDelta >= 0 ? "+" : "";
-      title.textContent = `Roll ${pt.rec.roll} (${pt.rec.multiplier > 0 ? "+" : ""}${pt.rec.multiplier}x) · Bet ${pt.rec.bet} → ${sign}${pt.rec.appliedDelta}`;
-      circle.appendChild(title);
       svg.appendChild(circle);
+      const hit = document.createElementNS(SVG_NS3, "circle");
+      hit.setAttribute("cx", pt.x.toFixed(1));
+      hit.setAttribute("cy", pt.y.toFixed(1));
+      hit.setAttribute("r", "8");
+      hit.setAttribute("fill", "transparent");
+      hit.style.cursor = "pointer";
+      const showTip = () => {
+        const sign = pt.rec.appliedDelta >= 0 ? "+" : "";
+        const multSign = pt.rec.multiplier > 0 ? "+" : "";
+        tooltip.setText(
+          `#${pt.rec.roll} (${multSign}${pt.rec.multiplier}x) · Bet ${pt.rec.bet} → ${sign}${pt.rec.appliedDelta}`
+        );
+        tooltip.toggleClass("is-pos", pt.rec.appliedDelta >= 0);
+        tooltip.toggleClass("is-neg", pt.rec.appliedDelta < 0);
+        const pctX = Math.min(82, Math.max(18, pt.x / W * 100));
+        const pctY = Math.max(8, pt.y / H * 100 - 18);
+        tooltip.style.left = `${pctX.toFixed(1)}%`;
+        tooltip.style.top = `${pctY.toFixed(1)}%`;
+        tooltip.show();
+      };
+      hit.addEventListener("mouseenter", showTip);
+      hit.addEventListener("mousemove", showTip);
+      hit.addEventListener("mouseleave", () => tooltip.hide());
+      svg.appendChild(hit);
     }
   }
   container.appendChild(svg);
 }
+function makeStop(offset, color, opacity) {
+  const stop = document.createElementNS(SVG_NS3, "stop");
+  stop.setAttribute("offset", offset);
+  stop.setAttribute("stop-color", color);
+  stop.setAttribute("stop-opacity", opacity);
+  return stop;
+}
+function makeRect(x, y, w, h) {
+  const rect = document.createElementNS(SVG_NS3, "rect");
+  rect.setAttribute("x", String(x));
+  rect.setAttribute("y", String(y));
+  rect.setAttribute("width", String(Math.max(0, w)));
+  rect.setAttribute("height", String(Math.max(0, h)));
+  return rect;
+}
 
 // src/ui/game-modal.ts
-var PomoGameModal = class extends import_obsidian3.Modal {
+var PomoGameModal = class extends import_obsidian4.Modal {
   constructor(app, host) {
     super(app);
     this.viewMode = "main";
     this.logTab = "rolls";
+    this.ladderExpanded = false;
     this.lastBanner = null;
+    this.lastRollEffect = null;
     this.rolling = false;
-    this.rollAnimInterval = null;
+    this.sweepTimeouts = [];
+    this.coinAnimRaf = null;
     this.modalTickInterval = null;
     this.countdownEl = null;
     this.host = host;
@@ -1433,25 +1771,40 @@ var PomoGameModal = class extends import_obsidian3.Modal {
     this.modalTickInterval = window.setInterval(() => {
       if (this.countdownEl) {
         const snap = this.host.getTimerSnapshot();
-        this.countdownEl.setText(`${snap.phase === "work" ? tr("phaseWork") : tr("phaseBreak")} · ${formatCountdown(snap.remainingMs)}`);
+        const labelEl = this.countdownEl.querySelector(".np-timer-pill-text");
+        const txt = `${snap.phase === "work" ? tr("phaseWork") : tr("phaseBreak")} · ${formatCountdown(snap.remainingMs)}`;
+        if (labelEl) {
+          labelEl.textContent = txt;
+        } else {
+          this.countdownEl.setText(txt);
+        }
+        this.countdownEl.toggleClass("is-running", snap.status === "running");
       }
     }, 500);
   }
   onClose() {
-    if (this.rollAnimInterval !== null) {
-      window.clearInterval(this.rollAnimInterval);
-      this.rollAnimInterval = null;
+    this.clearSweepTimers();
+    if (this.coinAnimRaf !== null) {
+      window.cancelAnimationFrame(this.coinAnimRaf);
+      this.coinAnimRaf = null;
     }
     if (this.modalTickInterval !== null) {
       window.clearInterval(this.modalTickInterval);
       this.modalTickInterval = null;
     }
+    this.rolling = false;
     this.countdownEl = null;
     this.contentEl.empty();
   }
   refreshView() {
     if (this.rolling) return;
     this.render();
+  }
+  clearSweepTimers() {
+    for (const id of this.sweepTimeouts) {
+      window.clearTimeout(id);
+    }
+    this.sweepTimeouts = [];
   }
   render() {
     const { contentEl } = this;
@@ -1468,12 +1821,14 @@ var PomoGameModal = class extends import_obsidian3.Modal {
     const useZh = isZhLocale();
     const rank = resolveRank(data.state.coins, data.settings.rankTheme);
     const header = root.createDiv({ cls: "np-modal-header" });
-    header.createEl("h3", { text: `🍅 ${tr("pluginName")}`, cls: "np-modal-title" });
+    const titleWrap = header.createDiv({ cls: "np-modal-title-wrap" });
+    attachLucide(titleWrap, "dices", "np-lucide-title");
+    titleWrap.createEl("h3", { text: tr("pluginName"), cls: "np-modal-title" });
     const headerActions = header.createDiv({ cls: "np-header-actions" });
     const pinBtn = headerActions.createEl("button", {
-      cls: `np-pin-btn ${data.settings.floatingWidget ? "is-pinned" : ""}`,
-      text: "📌"
+      cls: `np-pin-btn ${data.settings.floatingWidget ? "is-pinned" : ""}`
     });
+    attachLucide(pinBtn, "pin", "np-lucide-sm");
     pinBtn.setAttribute("title", tr("pinFloatingTooltip"));
     pinBtn.setAttribute("aria-label", tr("pinFloatingTooltip"));
     pinBtn.addEventListener("click", async () => {
@@ -1484,8 +1839,12 @@ var PomoGameModal = class extends import_obsidian3.Modal {
     const timerBtn = headerActions.createEl("button", {
       cls: `np-timer-pill ${snap.status === "running" ? "is-running" : ""}`
     });
+    attachLucide(timerBtn, snap.status === "running" ? "pause" : "play", "np-lucide-xs");
+    timerBtn.createSpan({
+      cls: "np-timer-pill-text",
+      text: `${snap.phase === "work" ? tr("phaseWork") : tr("phaseBreak")} · ${formatCountdown(snap.remainingMs)}`
+    });
     this.countdownEl = timerBtn;
-    timerBtn.setText(`${snap.phase === "work" ? tr("phaseWork") : tr("phaseBreak")} · ${formatCountdown(snap.remainingMs)}`);
     timerBtn.addEventListener("click", () => {
       this.host.toggleTimer();
       window.setTimeout(() => this.render(), 60);
@@ -1499,8 +1858,12 @@ var PomoGameModal = class extends import_obsidian3.Modal {
     const durCard = root.createDiv({ cls: "np-card" });
     if (this.host.isSpiralLinked()) {
       const linkRow = durCard.createDiv({ cls: "np-spiral-row" });
-      linkRow.createSpan({ cls: "np-spiral-badge", text: `🌀 ${tr("linkedSpiral")}` });
-      const syncBtn = linkRow.createEl("button", { cls: "np-btn np-btn-ghost", text: tr("syncNow") });
+      const badge = linkRow.createSpan({ cls: "np-spiral-badge" });
+      attachLucide(badge, "orbit", "np-lucide-sm");
+      badge.createSpan({ text: tr("linkedSpiral") });
+      const syncBtn = linkRow.createEl("button", { cls: "np-btn np-btn-ghost" });
+      attachLucide(syncBtn, "refresh-cw", "np-lucide-xs");
+      syncBtn.createSpan({ text: tr("syncNow") });
       syncBtn.addEventListener("click", async () => {
         await this.host.syncSpiralNow(true);
         this.render();
@@ -1516,7 +1879,9 @@ var PomoGameModal = class extends import_obsidian3.Modal {
       if (this.host.isSpiralModeSelected()) {
         durCard.createDiv({ cls: "np-fallback-note", text: tr("spiralMissingFallback") });
       }
-      durCard.createDiv({ cls: "np-card-title", text: "⏳ " + (useZh ? "番茄时长与任务" : "Durations & Task") });
+      const durHead = durCard.createDiv({ cls: "np-card-title-row" });
+      attachLucide(durHead, "clock", "np-lucide-sm");
+      durHead.createSpan({ text: useZh ? "番茄时长与任务" : "Durations & Task" });
       const row = durCard.createDiv({ cls: "np-duration-row" });
       const workGroup = row.createDiv({ cls: "np-input-group" });
       workGroup.createSpan({ text: tr("workMinLabel"), cls: "np-input-label" });
@@ -1563,30 +1928,46 @@ var PomoGameModal = class extends import_obsidian3.Modal {
       taskInput.addEventListener("change", saveTask);
       taskInput.addEventListener("blur", saveTask);
     }
-    const achCard = root.createDiv({ cls: "np-card" });
-    achCard.createDiv({ cls: "np-card-title", text: `🏆 ${tr("achievements")}` });
+    const achCard = root.createDiv({ cls: "np-card np-ach-card" });
+    achCard.style.setProperty("--np-tier-color", rank.color);
+    const achHead = achCard.createDiv({ cls: "np-card-title-row" });
+    attachLucide(achHead, "trophy", "np-lucide-sm");
+    achHead.createSpan({ text: tr("achievements") });
     const rankPill = achCard.createDiv({ cls: "np-rank-pill" });
-    rankPill.createSpan({
-      cls: "np-rank-name",
-      text: `${rank.icon} ${tr("currentRank")}: ${formatRankLabel(rank, useZh)}`
-    });
+    const rankNameWrap = rankPill.createSpan({ cls: "np-rank-name" });
+    rankNameWrap.appendChild(createRankCrestSvg(rank.tierIndex, rank.color, 16));
+    rankNameWrap.createSpan({ text: `${tr("currentRank")}: ${formatRankLabel(rank, useZh)}` });
     const starsWrap = rankPill.createSpan({ cls: "np-rank-stars" });
     for (let i = 0; i < rank.starsCount; i++) {
       starsWrap.createSpan({ text: "★", cls: "np-star" });
     }
     const totalRow = achCard.createDiv({ cls: "np-stat-row" });
-    totalRow.createSpan({ text: `${tr("totalLabel")} (👑 ×${data.state.crowns}):` });
-    totalRow.createSpan({ text: `${data.state.coins} 🪙`, cls: "np-stat-strong" });
+    const totalLeft = totalRow.createSpan({ cls: "np-inline-label" });
+    totalLeft.createSpan({ text: `${tr("totalLabel")} (` });
+    totalLeft.appendChild(createCrownSvg(12));
+    totalLeft.createSpan({ text: ` ×${data.state.crowns}):` });
+    const totalRight = totalRow.createSpan({ cls: "np-stat-strong np-coin-inline" });
+    if (this.lastRollEffect) {
+      const d = this.lastRollEffect.appliedDelta;
+      totalRight.createSpan({
+        cls: `np-delta-pill ${d >= 0 ? "is-pos" : "is-neg"}`,
+        text: `${d >= 0 ? "+" : ""}${d}`
+      });
+    }
+    const totalCoinNumEl = totalRight.createSpan({ text: String(data.state.coins) });
+    totalRight.appendChild(createCoinSvg(13));
+    if (this.lastRollEffect && this.lastRollEffect.coinsFrom !== this.lastRollEffect.coinsTo) {
+      this.animateCoinNumber(totalCoinNumEl, this.lastRollEffect.coinsFrom, this.lastRollEffect.coinsTo);
+    }
     const progRow = achCard.createDiv({ cls: "np-stat-row" });
     if (rank.isMaxRank) {
       progRow.createSpan({ text: tr("maxRankReached") });
       progRow.createSpan({ text: "MAX", cls: "np-stat-strong" });
     } else {
       progRow.createSpan({ text: tr("progressToNext") });
-      progRow.createSpan({
-        text: `${rank.progressCoins} / ${rank.stepCoins} 🪙`,
-        cls: "np-stat-strong"
-      });
+      const progRight = progRow.createSpan({ cls: "np-stat-strong np-coin-inline" });
+      progRight.createSpan({ text: `${rank.progressCoins} / ${rank.stepCoins}` });
+      progRight.appendChild(createCoinSvg(12));
     }
     const barTrack = achCard.createDiv({ cls: "np-progress-track" });
     const pct = rank.isMaxRank ? 100 : rank.stepCoins > 0 ? Math.min(100, Math.max(0, rank.progressCoins / rank.stepCoins * 100)) : 0;
@@ -1595,12 +1976,14 @@ var PomoGameModal = class extends import_obsidian3.Modal {
     if (rank.isMaxRank) {
       const prestigeRow = achCard.createDiv({ cls: "np-prestige-row" });
       const prestigeBtn = prestigeRow.createEl("button", {
-        cls: "np-btn np-btn-prestige",
-        text: tr("prestigeBtn")
+        cls: "np-btn np-btn-prestige"
       });
+      prestigeBtn.appendChild(createCrownSvg(13));
+      prestigeBtn.createSpan({ text: tr("prestigeBtn").replace(/\s*👑$/, "") });
       prestigeBtn.addEventListener("click", async () => {
         const res = prestigeForCrown(data);
         if (res.ok) {
+          this.lastRollEffect = null;
           playPrestigeSound(data.settings.soundEnabled);
           this.lastBanner = { ok: true, text: tr("prestigedNotice", { crowns: data.state.crowns }) };
           await this.host.saveAndRefresh();
@@ -1608,27 +1991,46 @@ var PomoGameModal = class extends import_obsidian3.Modal {
         }
       });
     } else {
-      const ladder2 = getRankLadder(data.settings.rankTheme);
-      const topStep = ladder2[ladder2.length - 1];
+      const ladder = getRankLadder(data.settings.rankTheme);
+      const topStep = ladder[ladder.length - 1];
       const topName = useZh ? topStep.zhTierName : topStep.tierName;
-      achCard.createDiv({
-        cls: "np-prestige-teaser",
-        text: tr("prestigeTeaser", { rank: topName })
-      });
+      const teaserEl = achCard.createDiv({ cls: "np-prestige-teaser" });
+      teaserEl.appendChild(createCrownSvg(11));
+      teaserEl.createSpan({ text: tr("prestigeTeaser", { rank: topName }).replace(/\s*👑$/, "") });
     }
-    const diceCard = root.createDiv({ cls: "np-card" });
+    const diceCard = root.createDiv({ cls: "np-card np-dice-card" });
+    if (this.lastRollEffect?.bigWin) diceCard.addClass("is-big-win");
+    if (this.lastRollEffect?.bigLoss) diceCard.addClass("is-big-loss");
     const diceTop = diceCard.createDiv({ cls: "np-card-head-row" });
-    diceTop.createDiv({ cls: "np-card-title", text: `🎲 ${tr("rollTheDice")}` });
+    const diceTitle = diceTop.createDiv({ cls: "np-card-title-row" });
+    attachLucide(diceTitle, "dices", "np-lucide-sm");
+    diceTitle.createSpan({ text: tr("rollTheDice") });
     if (data.settings.gameMode === "balanced") {
-      diceTop.createSpan({
-        cls: `np-ticket-badge ${data.state.tickets > 0 ? "has-tickets" : ""}`,
-        text: `🎟️ ${tr("ticketsLeft", { n: data.state.tickets })}`
+      const ticketBadge = diceTop.createSpan({
+        cls: `np-ticket-badge ${data.state.tickets > 0 ? "has-tickets" : ""}`
       });
+      attachLucide(ticketBadge, "ticket", "np-lucide-xs");
+      ticketBadge.createSpan({ text: tr("ticketsLeft", { n: data.state.tickets }) });
     }
     diceCard.createDiv({
       cls: "np-card-sub",
       text: data.settings.gameMode === "balanced" ? tr("diceSubtitleBalanced") : tr("diceSubtitleClassic")
     });
+    const oddsStrip = diceCard.createDiv({ cls: "np-odds-strip" });
+    const slotEls = [];
+    for (let face = 1; face <= 8; face++) {
+      const mult = DICE_MULTIPLIERS[face];
+      const isPos = mult > 0;
+      const slot = oddsStrip.createDiv({
+        cls: `np-odds-slot ${isPos ? "is-pos" : "is-neg"}`
+      });
+      if (this.lastRollEffect?.roll === face) {
+        slot.addClass(isPos ? "is-landed-win" : "is-landed-loss");
+      }
+      slot.createSpan({ cls: "np-odds-face", text: String(face) });
+      slot.createSpan({ cls: "np-odds-mult", text: `${isPos ? "+" : ""}${mult}x` });
+      slotEls.push(slot);
+    }
     const maxBet = getMaxBet(data.state.coins, data.settings.gameMode);
     const check = canRollDice(data);
     const diceControls = diceCard.createDiv({ cls: "np-dice-controls" });
@@ -1644,18 +2046,26 @@ var PomoGameModal = class extends import_obsidian3.Modal {
     }
     betInput.disabled = !check.ok;
     const rollBtn = diceControls.createEl("button", {
-      cls: "np-btn np-btn-primary",
+      cls: "np-btn np-btn-primary mod-cta",
       text: tr("rollBtn")
     });
     rollBtn.disabled = !check.ok;
     const viewMoreBtn = diceControls.createEl("button", {
-      cls: "np-btn np-btn-ghost",
-      text: tr("viewMore")
+      cls: "np-btn np-btn-ghost"
     });
+    attachLucide(viewMoreBtn, "bar-chart-2", "np-lucide-xs");
+    viewMoreBtn.createSpan({ text: tr("viewMore") });
     viewMoreBtn.addEventListener("click", () => {
       this.viewMode = "log";
       this.render();
     });
+    const chipEntries = [];
+    const syncSelectedChip = () => {
+      const cur = Math.floor(Number(betInput.value));
+      for (const c of chipEntries) {
+        c.el.toggleClass("is-selected", cur === c.val);
+      }
+    };
     if (maxBet > 0) {
       const chipsRow = diceCard.createDiv({ cls: "np-chips-row" });
       const fracs = [
@@ -1665,13 +2075,18 @@ var PomoGameModal = class extends import_obsidian3.Modal {
         { label: "Max", ratio: 1 }
       ];
       for (const f of fracs) {
+        const val = f.ratio === 1 ? maxBet : Math.min(maxBet, Math.max(1, Math.floor(maxBet * f.ratio)));
         const chip = chipsRow.createEl("button", { cls: "np-chip", text: f.label });
+        chip.setAttribute("title", `${val} ${tr("coinsUnit")}`);
         chip.disabled = !check.ok;
+        chipEntries.push({ el: chip, val });
         chip.addEventListener("click", () => {
-          const val = f.ratio === 1 ? maxBet : Math.min(maxBet, Math.max(1, Math.floor(maxBet * f.ratio)));
           betInput.value = String(val);
+          syncSelectedChip();
         });
       }
+      betInput.addEventListener("input", syncSelectedChip);
+      syncSelectedChip();
     }
     if (!check.ok) {
       diceCard.createDiv({
@@ -1687,78 +2102,123 @@ var PomoGameModal = class extends import_obsidian3.Modal {
         dice: `${netSign}${data.state.totalDiceNet}`
       })
     });
-    rollBtn.addEventListener("click", () => {
-      if (this.rolling) return;
+    const triggerRoll = () => {
+      if (this.rolling || !check.ok) return;
       const bet = Math.floor(Number(betInput.value));
       if (!Number.isFinite(bet) || bet < 1 || bet > maxBet) {
-        new import_obsidian3.Notice(tr("rollInvalidBet", { max: maxBet }));
+        new import_obsidian4.Notice(tr("rollInvalidBet", { max: maxBet }));
         return;
       }
       this.rolling = true;
+      this.clearSweepTimers();
       rollBtn.disabled = true;
       betInput.disabled = true;
-      let step = 0;
-      const totalSteps = 6;
-      rollBtn.setText(`🎲 ${Math.floor(Math.random() * 8) + 1}`);
-      playRollTickSound(data.settings.soundEnabled);
-      this.rollAnimInterval = window.setInterval(async () => {
-        step += 1;
-        if (step < totalSteps) {
-          rollBtn.setText(`🎲 ${Math.floor(Math.random() * 8) + 1}`);
+      for (const c of chipEntries) c.el.disabled = true;
+      diceCard.removeClass("is-big-win", "is-big-loss");
+      const targetRoll = Math.floor(Math.random() * 8) + 1;
+      const hops = 12;
+      const startFace = ((targetRoll - hops) % 8 + 8) % 8 + 1;
+      let elapsedMs = 0;
+      for (let i = 0; i < hops; i++) {
+        const progress = i / (hops - 1);
+        const stepDelay = Math.round(36 + progress * progress * 165);
+        elapsedMs += stepDelay;
+        const face = (startFace - 1 + i) % 8 + 1;
+        const isFinal = i === hops - 1;
+        const tid = window.setTimeout(async () => {
+          for (const s of slotEls) {
+            s.removeClass("is-sweep", "is-landed-win", "is-landed-loss");
+          }
+          slotEls[face - 1]?.addClass("is-sweep");
+          rollBtn.setText(`🎲 ${face}`);
           playRollTickSound(data.settings.soundEnabled);
-          return;
-        }
-        if (this.rollAnimInterval !== null) {
-          window.clearInterval(this.rollAnimInterval);
-          this.rollAnimInterval = null;
-        }
-        this.rolling = false;
-        const res = rollDice(data, bet);
-        if (res.ok && res.record) {
-          const rec = res.record;
-          playDiceOutcomeSound(data.settings.soundEnabled, rec.multiplier);
-          const multStr = `${rec.multiplier > 0 ? "+" : ""}${rec.multiplier}`;
-          this.lastBanner = rec.appliedDelta >= 0 ? { ok: true, text: tr("rollWinBanner", { roll: rec.roll, mult: multStr, delta: rec.appliedDelta }) } : { ok: false, text: tr("rollLossBanner", { roll: rec.roll, mult: multStr, delta: rec.appliedDelta }) };
-          await this.host.saveAndRefresh();
-        }
-        this.render();
-      }, 65);
-    });
-    const ladderCard = root.createDiv({ cls: "np-card" });
-    ladderCard.createDiv({ cls: "np-card-title", text: `🎖️ ${tr("rankLadder")}` });
-    const tableWrap = ladderCard.createDiv({ cls: "np-ladder-scroll" });
-    const table = tableWrap.createEl("table", { cls: "np-table" });
-    const thead = table.createEl("thead");
-    const hrow = thead.createEl("tr");
-    hrow.createEl("th", { text: tr("colRank") });
-    hrow.createEl("th", { text: tr("colStar") });
-    hrow.createEl("th", { text: tr("colCoinsReq") });
-    const tbody = table.createEl("tbody");
-    const ladder = getRankLadder(data.settings.rankTheme);
-    let activeRowEl = null;
-    for (const step of ladder) {
-      const trEl = tbody.createEl("tr");
-      const isCurrent = step.tierIndex === rank.tierIndex && step.star === rank.star;
-      if (isCurrent) {
-        trEl.addClass("is-current-rank");
-        activeRowEl = trEl;
+          if (!isFinal) return;
+          this.rolling = false;
+          const coinsBefore = data.state.coins;
+          const res = rollDice(data, bet, { rng: () => (targetRoll - 1) / 8 });
+          if (res.ok && res.record) {
+            const rec = res.record;
+            playDiceOutcomeSound(data.settings.soundEnabled, rec.multiplier);
+            const multStr = `${rec.multiplier > 0 ? "+" : ""}${rec.multiplier}`;
+            this.lastBanner = rec.appliedDelta >= 0 ? { ok: true, text: tr("rollWinBanner", { roll: rec.roll, mult: multStr, delta: rec.appliedDelta }) } : { ok: false, text: tr("rollLossBanner", { roll: rec.roll, mult: multStr, delta: rec.appliedDelta }) };
+            this.lastRollEffect = {
+              roll: rec.roll,
+              appliedDelta: rec.appliedDelta,
+              coinsFrom: coinsBefore,
+              coinsTo: rec.coinsAfter,
+              bigWin: rec.roll >= 7,
+              bigLoss: rec.roll <= 2
+            };
+            await this.host.saveAndRefresh();
+          }
+          this.render();
+        }, elapsedMs);
+        this.sweepTimeouts.push(tid);
       }
-      trEl.createEl("td", { text: `${step.icon} ${useZh ? step.zhTierName : step.tierName}` });
-      trEl.createEl("td", { text: step.romanStar || "★" });
-      const rangeText = step.nextCoins !== null ? `${step.minCoins} → ${step.nextCoins}` : `${step.minCoins}+ (👑)`;
-      trEl.createEl("td", { text: rangeText, cls: "np-mono" });
-    }
-    if (activeRowEl) {
-      window.requestAnimationFrame(() => {
-        activeRowEl?.scrollIntoView({ block: "nearest" });
-      });
+    };
+    rollBtn.addEventListener("click", triggerRoll);
+    betInput.addEventListener("keydown", (evt) => {
+      if (evt.key === "Enter") {
+        evt.preventDefault();
+        triggerRoll();
+      }
+    });
+    const ladderCard = root.createDiv({ cls: "np-card np-ladder-card" });
+    const ladderToggle = ladderCard.createEl("button", {
+      cls: `np-ladder-toggle ${this.ladderExpanded ? "is-expanded" : ""}`
+    });
+    const toggleLeft = ladderToggle.createSpan({ cls: "np-card-title-row" });
+    attachLucide(toggleLeft, "award", "np-lucide-sm");
+    toggleLeft.createSpan({ text: tr("rankLadder") });
+    const toggleRight = ladderToggle.createSpan({ cls: "np-ladder-toggle-right" });
+    const summaryRange = rank.nextCoins !== null ? `${rank.minCoins} → ${rank.nextCoins}` : `${rank.minCoins}+`;
+    toggleRight.createSpan({ cls: "np-ladder-summary", text: summaryRange });
+    attachLucide(toggleRight, "chevron-down", "np-lucide-xs np-ladder-chevron");
+    ladderToggle.addEventListener("click", () => {
+      this.ladderExpanded = !this.ladderExpanded;
+      this.render();
+    });
+    if (this.ladderExpanded) {
+      const tableWrap = ladderCard.createDiv({ cls: "np-ladder-scroll" });
+      const table = tableWrap.createEl("table", { cls: "np-table" });
+      const thead = table.createEl("thead");
+      const hrow = thead.createEl("tr");
+      hrow.createEl("th", { text: tr("colRank") });
+      hrow.createEl("th", { text: tr("colStar") });
+      hrow.createEl("th", { text: tr("colCoinsReq") });
+      const tbody = table.createEl("tbody");
+      const ladder = getRankLadder(data.settings.rankTheme);
+      let activeRowEl = null;
+      for (const step of ladder) {
+        const trEl = tbody.createEl("tr");
+        const isCurrent = step.tierIndex === rank.tierIndex && step.star === rank.star;
+        if (isCurrent) {
+          trEl.addClass("is-current-rank");
+          activeRowEl = trEl;
+        }
+        const rankCell = trEl.createEl("td");
+        const cellInner = rankCell.createSpan({ cls: "np-rank-cell" });
+        cellInner.appendChild(createRankCrestSvg(step.tierIndex, step.color, 13));
+        cellInner.createSpan({ text: useZh ? step.zhTierName : step.tierName });
+        trEl.createEl("td", { text: step.romanStar || "★" });
+        const rangeText = step.nextCoins !== null ? `${step.minCoins} → ${step.nextCoins}` : `${step.minCoins}+`;
+        trEl.createEl("td", { text: rangeText, cls: "np-mono" });
+      }
+      if (activeRowEl) {
+        window.requestAnimationFrame(() => {
+          activeRowEl?.scrollIntoView({ block: "nearest" });
+        });
+      }
     }
   }
   renderLogView(root) {
     const data = this.host.getData();
     const header = root.createDiv({ cls: "np-modal-header" });
-    header.createEl("h3", { text: `📊 ${tr("rollLogTitle")}`, cls: "np-modal-title" });
-    const backBtn = header.createEl("button", { cls: "np-btn np-btn-ghost", text: tr("backBtn") });
+    const titleWrap = header.createDiv({ cls: "np-modal-title-wrap" });
+    attachLucide(titleWrap, "bar-chart-2", "np-lucide-title");
+    titleWrap.createEl("h3", { text: tr("rollLogTitle"), cls: "np-modal-title" });
+    const headerActions = header.createDiv({ cls: "np-header-actions" });
+    const backBtn = headerActions.createEl("button", { cls: "np-btn np-btn-ghost", text: tr("backBtn") });
     backBtn.addEventListener("click", () => {
       this.viewMode = "main";
       this.render();
@@ -1786,7 +2246,10 @@ var PomoGameModal = class extends import_obsidian3.Modal {
       this.renderFocusTab(root, data);
     }
     const footer = root.createDiv({ cls: "np-modal-footer" });
-    const bottomBack = footer.createEl("button", { cls: "np-btn np-btn-primary", text: tr("backBtn") });
+    const bottomBack = footer.createEl("button", {
+      cls: "np-btn np-btn-primary mod-cta",
+      text: tr("backBtn")
+    });
     bottomBack.addEventListener("click", () => {
       this.viewMode = "main";
       this.render();
@@ -1807,8 +2270,11 @@ var PomoGameModal = class extends import_obsidian3.Modal {
     c3.createDiv({ cls: "np-stat-cell-val", text: bwText });
     const c4 = statsStrip.createDiv({ cls: "np-stat-cell" });
     c4.createDiv({ cls: "np-stat-cell-label", text: tr("statStreak") });
-    const streakText = stats.currentStreak.type === "win" ? `🔥 W${stats.currentStreak.count}` : stats.currentStreak.type === "loss" ? `❄️ L${stats.currentStreak.count}` : "—";
-    c4.createDiv({ cls: "np-stat-cell-val", text: streakText });
+    const streakText = stats.currentStreak.type === "win" ? `W${stats.currentStreak.count}` : stats.currentStreak.type === "loss" ? `L${stats.currentStreak.count}` : "—";
+    c4.createDiv({
+      cls: `np-stat-cell-val ${stats.currentStreak.type === "win" ? "np-pos" : stats.currentStreak.type === "loss" ? "np-neg" : ""}`,
+      text: streakText
+    });
     const chartCard = root.createDiv({ cls: "np-card" });
     chartCard.createDiv({ cls: "np-card-sub np-center", text: tr("leverageTrend") });
     const chartBox = chartCard.createDiv({ cls: "np-trend-box" });
@@ -1881,6 +2347,26 @@ var PomoGameModal = class extends import_obsidian3.Modal {
       }
     }
   }
+  animateCoinNumber(el, from, to) {
+    if (this.coinAnimRaf !== null) {
+      window.cancelAnimationFrame(this.coinAnimRaf);
+      this.coinAnimRaf = null;
+    }
+    const start = performance.now();
+    const duration = 300;
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const val = Math.round(from + (to - from) * eased);
+      el.setText(String(val));
+      if (t < 1) {
+        this.coinAnimRaf = window.requestAnimationFrame(step);
+      } else {
+        this.coinAnimRaf = null;
+      }
+    };
+    this.coinAnimRaf = window.requestAnimationFrame(step);
+  }
 };
 function formatShortDate(ts) {
   const d = new Date(ts);
@@ -1928,25 +2414,26 @@ function sendDesktopNotification(enabled, title, body) {
 }
 
 // src/ui/status-bar.ts
-var SVG_NS3 = "http://www.w3.org/2000/svg";
+var SVG_NS4 = "http://www.w3.org/2000/svg";
 var RING_R2 = 6;
 var RING_CIRC2 = 2 * Math.PI * RING_R2;
 var PomoStatusBar = class {
   constructor(containerEl, handlers) {
     this.tooltipAttached = false;
     this.pulseTimer = null;
+    this.lastCrestSig = "";
     this.rootEl = containerEl;
     this.rootEl.addClass("np-status-pill");
-    const svg = document.createElementNS(SVG_NS3, "svg");
+    const svg = document.createElementNS(SVG_NS4, "svg");
     svg.setAttribute("viewBox", "0 0 16 16");
     svg.setAttribute("class", "np-status-ring");
-    const bgCircle = document.createElementNS(SVG_NS3, "circle");
+    const bgCircle = document.createElementNS(SVG_NS4, "circle");
     bgCircle.setAttribute("cx", "8");
     bgCircle.setAttribute("cy", "8");
     bgCircle.setAttribute("r", String(RING_R2));
     bgCircle.setAttribute("class", "np-status-ring-bg");
     svg.appendChild(bgCircle);
-    this.ringProgressEl = document.createElementNS(SVG_NS3, "circle");
+    this.ringProgressEl = document.createElementNS(SVG_NS4, "circle");
     this.ringProgressEl.setAttribute("cx", "8");
     this.ringProgressEl.setAttribute("cy", "8");
     this.ringProgressEl.setAttribute("r", String(RING_R2));
@@ -1958,8 +2445,10 @@ var PomoStatusBar = class {
     this.timeEl = this.rootEl.createSpan({ cls: "np-status-time", text: "25:00" });
     this.rootEl.createSpan({ cls: "np-status-sep", text: "·" });
     const metaGroup = this.rootEl.createSpan({ cls: "np-status-meta" });
-    this.coinEl = metaGroup.createSpan({ cls: "np-status-coins", text: "🪙 0" });
-    this.rankEl = metaGroup.createSpan({ cls: "np-status-rank", text: "" });
+    const coinWrap = metaGroup.createSpan({ cls: "np-coin-inline" });
+    coinWrap.appendChild(createCoinSvg(12));
+    this.coinTextEl = coinWrap.createSpan({ cls: "np-status-coins", text: "0" });
+    this.rankEl = metaGroup.createSpan({ cls: "np-status-rank" });
     metaGroup.addEventListener("click", (evt) => {
       evt.preventDefault();
       evt.stopPropagation();
@@ -2012,12 +2501,21 @@ var PomoStatusBar = class {
     this.rootEl.toggleClass("is-paused", view.status === "paused");
     this.rootEl.toggleClass("is-break", view.phase === "break");
     this.timeEl.setText(formatCountdown(view.remainingMs));
-    this.coinEl.setText(`🪙 ${data.state.coins}`);
+    this.coinTextEl.setText(String(data.state.coins));
     if (data.settings.showRankInStatusBar) {
       const rank = resolveRank(data.state.coins, data.settings.rankTheme);
       const label = formatRankLabel(rank, isZhLocale());
-      const crownText = data.state.crowns > 0 ? ` 👑×${data.state.crowns}` : "";
-      this.rankEl.setText(`${rank.icon}${crownText}`);
+      const sig = `${rank.tierIndex}|${rank.color}|${data.state.crowns}`;
+      if (sig !== this.lastCrestSig) {
+        this.lastCrestSig = sig;
+        this.rankEl.empty();
+        this.rankEl.appendChild(createRankCrestSvg(rank.tierIndex, rank.color, 13));
+        if (data.state.crowns > 0) {
+          const crownWrap = this.rankEl.createSpan({ cls: "np-crown-inline" });
+          crownWrap.appendChild(createCrownSvg(11));
+          crownWrap.createSpan({ text: String(data.state.crowns) });
+        }
+      }
       this.rankEl.setAttribute("aria-label", label);
       this.rankEl.show();
     } else {
@@ -2033,7 +2531,7 @@ var PomoStatusBar = class {
 };
 
 // src/main.ts
-var NautilusPomoPlugin = class extends import_obsidian4.Plugin {
+var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
   constructor() {
     super(...arguments);
     this.dataModel = createDefaultData();
@@ -2154,6 +2652,11 @@ var NautilusPomoPlugin = class extends import_obsidian4.Plugin {
           onSwitchPhase: () => this.switchPhase(),
           onReset: () => this.resetTimer(),
           onOpenModal: () => this.openGameModal(),
+          onClose: () => {
+            this.dataModel.settings.floatingWidget = false;
+            this.syncFloatingPill();
+            void this.saveAndRefresh();
+          },
           onSavePosition: (pos) => {
             this.dataModel.state.floatingPos = pos;
             void this.saveData(this.dataModel);
@@ -2225,7 +2728,7 @@ var NautilusPomoPlugin = class extends import_obsidian4.Plugin {
         completedSession: false
       });
       if (gained > 0) {
-        new import_obsidian4.Notice(tr("partialWorkNotice", { coins: gained }));
+        new import_obsidian5.Notice(tr("partialWorkNotice", { coins: gained }));
         void this.saveData(this.dataModel);
       }
     }
@@ -2240,7 +2743,7 @@ var NautilusPomoPlugin = class extends import_obsidian4.Plugin {
         completedSession: false
       });
       if (gained > 0) {
-        new import_obsidian4.Notice(tr("partialWorkNotice", { coins: gained }));
+        new import_obsidian5.Notice(tr("partialWorkNotice", { coins: gained }));
         void this.saveData(this.dataModel);
       }
     }
@@ -2302,14 +2805,14 @@ var NautilusPomoPlugin = class extends import_obsidian4.Plugin {
       }
       await this.saveAndRefresh();
       if (showNotice) {
-        new import_obsidian4.Notice(tr("syncedNotice", { coins: delta.coinsDelta }));
+        new import_obsidian5.Notice(tr("syncedNotice", { coins: delta.coinsDelta }));
       }
       return delta.coinsDelta;
     }
     if (delta.didInitializeBaseline) {
       await this.saveAndRefresh();
     } else if (showNotice) {
-      new import_obsidian4.Notice(tr("nothingNewToSync"));
+      new import_obsidian5.Notice(tr("nothingNewToSync"));
     }
     return 0;
   }
@@ -2343,10 +2846,10 @@ var NautilusPomoPlugin = class extends import_obsidian4.Plugin {
         });
       }
       await this.saveAndRefresh();
-      new import_obsidian4.Notice(tr("importedTodayNotice", { coins: delta.coinsDelta }));
+      new import_obsidian5.Notice(tr("importedTodayNotice", { coins: delta.coinsDelta }));
     } else {
       await this.saveAndRefresh();
-      new import_obsidian4.Notice(tr("nothingNewToSync"));
+      new import_obsidian5.Notice(tr("nothingNewToSync"));
     }
     return delta.coinsDelta;
   }
@@ -2375,7 +2878,7 @@ var NautilusPomoPlugin = class extends import_obsidian4.Plugin {
             ts: nowMs
           });
           const msg = tr("pomoWorkDoneNotice", { coins: gained });
-          new import_obsidian4.Notice(msg, 6e3);
+          new import_obsidian5.Notice(msg, 6e3);
           sendDesktopNotification(this.dataModel.settings.desktopNotifications, tr("pluginName"), msg);
           if (this.dataModel.settings.writeToDailyNote) {
             const startMs = nowMs - done.elapsedMinutes * 6e4;
@@ -2386,14 +2889,14 @@ var NautilusPomoPlugin = class extends import_obsidian4.Plugin {
               this.dataModel.state.currentTaskLabel
             );
             void appendFocusToDailyNote(this.app, line, nowMs).then((ok) => {
-              if (!ok) new import_obsidian4.Notice(tr("dailyNoteMissingNotice"));
+              if (!ok) new import_obsidian5.Notice(tr("dailyNoteMissingNotice"));
             });
           }
           void this.saveAndRefresh();
           return;
         } else {
           const msg = tr("pomoBreakDoneNotice");
-          new import_obsidian4.Notice(msg, 5e3);
+          new import_obsidian5.Notice(msg, 5e3);
           sendDesktopNotification(this.dataModel.settings.desktopNotifications, tr("pluginName"), msg);
         }
       }
@@ -2476,7 +2979,7 @@ function resolveSpiralTodayKey(api) {
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
 }
-var NautilusPomoSettingTab = class extends import_obsidian4.PluginSettingTab {
+var NautilusPomoSettingTab = class extends import_obsidian5.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.confirmReset = false;
@@ -2488,7 +2991,7 @@ var NautilusPomoSettingTab = class extends import_obsidian4.PluginSettingTab {
     this.confirmReset = false;
     const data = this.plugin.getData();
     containerEl.createEl("h2", { text: tr("settingsTitle") });
-    new import_obsidian4.Setting(containerEl).setName(tr("settingDataSource")).setDesc(tr("settingDataSourceDesc")).addDropdown(
+    new import_obsidian5.Setting(containerEl).setName(tr("settingDataSource")).setDesc(tr("settingDataSourceDesc")).addDropdown(
       (dd) => dd.addOption("standalone", tr("optStandalone")).addOption("spiral-pomodoro", tr("optSpiralPomo")).addOption("spiral-all", tr("optSpiralAll")).setValue(data.settings.dataSource).onChange(async (val) => {
         const prev = data.settings.dataSource;
         const next = val;
@@ -2511,25 +3014,25 @@ var NautilusPomoSettingTab = class extends import_obsidian4.PluginSettingTab {
       })
     );
     if (data.settings.dataSource !== "standalone" && this.plugin.isSpiralLinked()) {
-      new import_obsidian4.Setting(containerEl).setName(tr("settingImportToday")).setDesc(tr("settingImportTodayDesc")).addButton(
+      new import_obsidian5.Setting(containerEl).setName(tr("settingImportToday")).setDesc(tr("settingImportTodayDesc")).addButton(
         (btn) => btn.setButtonText(tr("btnImportToday")).onClick(async () => {
           await this.plugin.importSpiralToday();
         })
       );
     }
-    new import_obsidian4.Setting(containerEl).setName(tr("settingGameMode")).setDesc(tr("settingGameModeDesc")).addDropdown(
+    new import_obsidian5.Setting(containerEl).setName(tr("settingGameMode")).setDesc(tr("settingGameModeDesc")).addDropdown(
       (dd) => dd.addOption("balanced", tr("optBalanced")).addOption("classic", tr("optClassic")).setValue(data.settings.gameMode).onChange(async (val) => {
         data.settings.gameMode = val;
         await this.plugin.saveAndRefresh();
       })
     );
-    new import_obsidian4.Setting(containerEl).setName(tr("settingRankTheme")).setDesc(tr("settingRankThemeDesc")).addDropdown(
+    new import_obsidian5.Setting(containerEl).setName(tr("settingRankTheme")).setDesc(tr("settingRankThemeDesc")).addDropdown(
       (dd) => dd.addOption("classic", tr("optThemeClassic")).addOption("minimalist", tr("optThemeMinimalist")).setValue(data.settings.rankTheme).onChange(async (val) => {
         data.settings.rankTheme = val;
         await this.plugin.saveAndRefresh();
       })
     );
-    new import_obsidian4.Setting(containerEl).setName(tr("settingWorkMin")).addText(
+    new import_obsidian5.Setting(containerEl).setName(tr("settingWorkMin")).addText(
       (txt) => txt.setValue(String(data.settings.workMinutes)).onChange(async (val) => {
         const trimmed = val.trim();
         if (!/^\d+$/.test(trimmed)) return;
@@ -2539,7 +3042,7 @@ var NautilusPomoSettingTab = class extends import_obsidian4.PluginSettingTab {
         await this.plugin.updateDurations(n, data.settings.breakMinutes);
       })
     );
-    new import_obsidian4.Setting(containerEl).setName(tr("settingBreakMin")).addText(
+    new import_obsidian5.Setting(containerEl).setName(tr("settingBreakMin")).addText(
       (txt) => txt.setValue(String(data.settings.breakMinutes)).onChange(async (val) => {
         const trimmed = val.trim();
         if (!/^\d+$/.test(trimmed)) return;
@@ -2549,39 +3052,39 @@ var NautilusPomoSettingTab = class extends import_obsidian4.PluginSettingTab {
         await this.plugin.updateDurations(data.settings.workMinutes, n);
       })
     );
-    new import_obsidian4.Setting(containerEl).setName(tr("settingSound")).setDesc(tr("settingSoundDesc")).addToggle(
+    new import_obsidian5.Setting(containerEl).setName(tr("settingSound")).setDesc(tr("settingSoundDesc")).addToggle(
       (tog) => tog.setValue(data.settings.soundEnabled).onChange(async (val) => {
         data.settings.soundEnabled = val;
         await this.plugin.saveAndRefresh();
       })
     );
-    new import_obsidian4.Setting(containerEl).setName(tr("settingDesktopNotify")).setDesc(tr("settingDesktopNotifyDesc")).addToggle(
+    new import_obsidian5.Setting(containerEl).setName(tr("settingDesktopNotify")).setDesc(tr("settingDesktopNotifyDesc")).addToggle(
       (tog) => tog.setValue(data.settings.desktopNotifications).onChange(async (val) => {
         data.settings.desktopNotifications = val;
         if (val) requestDesktopNotificationPermissionIfNeeded(true);
         await this.plugin.saveAndRefresh();
       })
     );
-    new import_obsidian4.Setting(containerEl).setName(tr("settingShowRank")).setDesc(tr("settingShowRankDesc")).addToggle(
+    new import_obsidian5.Setting(containerEl).setName(tr("settingShowRank")).setDesc(tr("settingShowRankDesc")).addToggle(
       (tog) => tog.setValue(data.settings.showRankInStatusBar).onChange(async (val) => {
         data.settings.showRankInStatusBar = val;
         await this.plugin.saveAndRefresh();
       })
     );
-    new import_obsidian4.Setting(containerEl).setName(tr("settingFloatingWidget")).setDesc(tr("settingFloatingWidgetDesc")).addToggle(
+    new import_obsidian5.Setting(containerEl).setName(tr("settingFloatingWidget")).setDesc(tr("settingFloatingWidgetDesc")).addToggle(
       (tog) => tog.setValue(data.settings.floatingWidget).onChange(async (val) => {
         data.settings.floatingWidget = val;
         this.plugin.syncFloatingPill();
         await this.plugin.saveAndRefresh();
       })
     );
-    new import_obsidian4.Setting(containerEl).setName(tr("settingWriteDailyNote")).setDesc(tr("settingWriteDailyNoteDesc")).addToggle(
+    new import_obsidian5.Setting(containerEl).setName(tr("settingWriteDailyNote")).setDesc(tr("settingWriteDailyNoteDesc")).addToggle(
       (tog) => tog.setValue(data.settings.writeToDailyNote).onChange(async (val) => {
         data.settings.writeToDailyNote = val;
         await this.plugin.saveAndRefresh();
       })
     );
-    new import_obsidian4.Setting(containerEl).setName(tr("settingResetData")).setDesc(tr("settingResetDataDesc")).addButton((btn) => {
+    new import_obsidian5.Setting(containerEl).setName(tr("settingResetData")).setDesc(tr("settingResetDataDesc")).addButton((btn) => {
       btn.setWarning().setButtonText(tr("btnResetData")).onClick(async () => {
         if (!this.confirmReset) {
           this.confirmReset = true;
@@ -2590,7 +3093,7 @@ var NautilusPomoSettingTab = class extends import_obsidian4.PluginSettingTab {
         }
         this.confirmReset = false;
         await this.plugin.resetSaveData();
-        new import_obsidian4.Notice(tr("resetDoneNotice"));
+        new import_obsidian5.Notice(tr("resetDoneNotice"));
         this.display();
       });
     });
