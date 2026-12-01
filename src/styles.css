@@ -1,0 +1,459 @@
+/* Nautilus Pomo — Obsidian-native light/dark styles */
+
+.np-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 120ms ease;
+}
+
+.np-status-pill:hover {
+  background-color: var(--background-modifier-hover);
+}
+
+.np-status-ring {
+  width: 14px;
+  height: 14px;
+  transform: rotate(-90deg);
+  flex-shrink: 0;
+}
+
+.np-status-ring-bg {
+  fill: none;
+  stroke: var(--background-modifier-border);
+  stroke-width: 2.2;
+}
+
+.np-status-ring-fg {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 250ms linear, stroke 150ms ease;
+}
+
+.np-status-pill.is-running .np-status-ring-fg {
+  stroke: var(--interactive-accent);
+}
+
+.np-status-pill.is-running.is-break .np-status-ring-fg {
+  stroke: var(--color-green);
+}
+
+.np-status-pill.is-paused .np-status-ring-fg {
+  stroke: var(--color-yellow);
+}
+
+.np-status-time {
+  font-size: var(--font-ui-smaller);
+  font-weight: 500;
+}
+
+.np-status-sep {
+  opacity: 0.45;
+}
+
+.np-status-coins,
+.np-status-rank {
+  font-size: var(--font-ui-smaller);
+}
+
+/* Modal */
+.np-game-modal .modal-content {
+  padding-top: 8px;
+}
+
+.np-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.np-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.np-timer-pill {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  cursor: pointer;
+}
+
+.np-timer-pill.is-running {
+  border-color: var(--interactive-accent);
+  color: var(--interactive-accent);
+}
+
+.np-card {
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+
+.np-card-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.np-card-title {
+  font-weight: 600;
+  font-size: 13.5px;
+  margin-bottom: 8px;
+}
+
+.np-card-head-row .np-card-title {
+  margin-bottom: 2px;
+}
+
+.np-card-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.np-center {
+  text-align: center;
+}
+
+.np-duration-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.np-input-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.np-input-label {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.np-num-input {
+  width: 72px;
+  text-align: center;
+}
+
+.np-spiral-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.np-spiral-badge {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--interactive-accent);
+}
+
+.np-fallback-note {
+  font-size: 11.5px;
+  color: var(--text-warning);
+  margin-bottom: 8px;
+}
+
+.np-rank-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  margin-bottom: 10px;
+}
+
+.np-rank-name {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.np-rank-stars {
+  color: #eab308;
+  letter-spacing: 1px;
+  font-size: 13px;
+}
+
+.np-stat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  margin-bottom: 4px;
+}
+
+.np-stat-strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.np-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--background-modifier-border);
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.np-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--interactive-accent);
+  transition: width 200ms ease;
+}
+
+.np-prestige-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.np-btn {
+  padding: 5px 12px;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.np-btn-primary {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.np-btn-ghost {
+  background: transparent;
+  border: 1px solid var(--background-modifier-border);
+  color: var(--text-normal);
+}
+
+.np-btn-prestige {
+  background: #f59e0b;
+  color: #111827;
+  font-weight: 600;
+}
+
+.np-ticket-badge {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+}
+
+.np-ticket-badge.has-tickets {
+  color: var(--interactive-accent);
+  border-color: var(--interactive-accent);
+}
+
+.np-dice-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.np-bet-input {
+  flex: 1;
+  min-width: 90px;
+}
+
+.np-chips-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.np-chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  cursor: pointer;
+}
+
+.np-chip:hover:not(:disabled) {
+  background: var(--background-modifier-hover);
+}
+
+.np-dice-hint {
+  font-size: 11.5px;
+  color: var(--text-warning);
+  margin-top: 4px;
+}
+
+.np-focus-vs-dice {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.np-banner {
+  padding: 8px 12px;
+  border-radius: var(--radius-s);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+  margin-bottom: 10px;
+}
+
+.np-banner.is-win {
+  background: rgba(34, 197, 94, 0.16);
+  color: var(--color-green);
+  border: 1px solid rgba(34, 197, 94, 0.35);
+}
+
+.np-banner.is-loss {
+  background: rgba(239, 68, 68, 0.16);
+  color: var(--color-red);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.np-ladder-scroll {
+  max-height: 156px;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+}
+
+.np-log-scroll {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.np-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.np-table th,
+.np-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  text-align: center;
+}
+
+.np-table th:first-child,
+.np-table td:first-child {
+  text-align: left;
+}
+
+.np-table tr.is-current-rank {
+  background: rgba(var(--interactive-accent-rgb), 0.16);
+  font-weight: 600;
+}
+
+.np-trend-box {
+  width: 100%;
+  margin: 4px 0 6px;
+}
+
+.np-trend-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.np-trend-grid {
+  stroke: var(--background-modifier-border);
+  stroke-width: 0.8;
+  stroke-dasharray: 2 2;
+}
+
+.np-trend-vgrid {
+  stroke: var(--background-modifier-border);
+  stroke-width: 0.6;
+  opacity: 0.5;
+}
+
+.np-trend-zero {
+  stroke: var(--color-green);
+  stroke-width: 1.2;
+  opacity: 0.8;
+}
+
+.np-trend-axis-label {
+  fill: var(--text-muted);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.np-trend-line {
+  fill: none;
+  stroke: var(--interactive-accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.np-trend-dot-pos {
+  fill: var(--color-green);
+}
+
+.np-trend-dot-neg {
+  fill: var(--color-red);
+}
+
+.np-odds-line {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.np-empty-log {
+  text-align: center;
+  padding: 20px 8px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.np-pos {
+  color: var(--color-green);
+  font-weight: 600;
+}
+
+.np-neg {
+  color: var(--color-red);
+  font-weight: 600;
+}
+
+.np-mono {
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+}
+
+.np-modal-footer {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}

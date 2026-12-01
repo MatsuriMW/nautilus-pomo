@@ -1,0 +1,166 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { createEmptySpiralSyncState } from "../src/types.ts";
+import {
+  computeSpiralSyncDelta,
+  importTodayFocus,
+  mergeIntervals,
+  msSpanToDayMinutes,
+} from "../src/bridge/nautilus-spiral.ts";
+
+describe("Nautilus Spiral bridge", () => {
+  it("merges overlapping intervals cleanly", () => {
+    const res = mergeIntervals([
+      [600, 625],
+      [620, 640],
+      [700, 715],
+    ]);
+    assert.deepEqual(res.merged, [
+      [600, 640],
+      [700, 715],
+    ]);
+    assert.equal(res.totalMinutes, 55);
+  });
+
+  it("initializes baseline without retroactively minting old history", () => {
+    const startMs = new Date(2026, 11, 1, 10, 0, 0).getTime();
+    const endMs = startMs + 25 * 60_000;
+
+    const first = computeSpiralSyncDelta({
+      mode: "spiral-pomodoro",
+      state: {
+        pomodoroHistory: {
+          "2026-11-30": [{ start: startMs - 86_400_000, end: endMs - 86_400_000, minutes: 25 }],
+        },
+        workLog: {
+          "2026-11-30": { "write-docs": [[600, 645]] },
+        },
+      },
+      dayCutoffHour: 0,
+      workMinutes: 25,
+      syncState: createEmptySpiralSyncState(),
+      initializeBaselineOnly: true,
+      todayKey: "2026-12-01",
+    });
+
+    assert.equal(first.didInitializeBaseline, true);
+    assert.equal(first.coinsDelta, 0);
+    assert.equal(first.ticketsDelta, 0);
+    assert.equal(first.nextSyncState.baselineInitialized, true);
+
+    // Subsequent new pomodoro awards coins + ticket, old one is deduped
+    const second = computeSpiralSyncDelta({
+      mode: "spiral-pomodoro",
+      state: {
+        pomodoroHistory: {
+          "2026-11-30": [{ start: startMs - 86_400_000, end: endMs - 86_400_000, minutes: 25 }],
+          "2026-12-01": [{ start: startMs, end: endMs, minutes: 25 }],
+        },
+      },
+      dayCutoffHour: 0,
+      workMinutes: 25,
+      syncState: first.nextSyncState,
+      initializeBaselineOnly: false,
+      todayKey: "2026-12-01",
+    });
+
+    assert.equal(second.coinsDelta, 25);
+    assert.equal(second.ticketsDelta, 1);
+    assert.equal(second.sessionsDelta, 1);
+  });
+
+  it("deduplicates overlapping task-bound pomodoro and workLog in spiral-all and ignores AI keys", () => {
+    const startMs = new Date(2026, 11, 1, 10, 0, 0).getTime();
+    const endMs = startMs + 25 * 60_000;
+    const span = msSpanToDayMinutes(startMs, endMs, 0);
+    assert.ok(span);
+
+    const baseline = createEmptySpiralSyncState();
+    baseline.baselineInitialized = true;
+
+    const res = computeSpiralSyncDelta({
+      mode: "spiral-all",
+      state: {
+        pomodoroHistory: {
+          "2026-12-01": [{ start: startMs, end: endMs, minutes: 25, label: "Write spec" }],
+        },
+        workLog: {
+          "2026-12-01": {
+            // Exact overlap with the 25m pomodoro -> must NOT double count!
+            "write-spec": [[span[0], span[1]], [700, 730], [750, null]],
+            // AI agent session -> must be ignored!
+            "🤖 codex: fix tests": [[800, 860]],
+          },
+        },
+      },
+      dayCutoffHour: 0,
+      workMinutes: 25,
+      syncState: baseline,
+      todayKey: "2026-12-01",
+    });
+
+    // Total = 25 (merged pomo+work) + 30 (700..730) = 55m, ignoring 60m AI and open [750, null]
+    assert.equal(res.coinsDelta, 55);
+    // 1 ticket from completed pomodoro + 1 ticket from 30m non-pomo bucket (leaving 5m in bucket)
+    assert.equal(res.ticketsDelta, 2);
+    assert.equal(res.nextSyncState.ticketBucketMinutes, 5);
+    assert.equal(res.sessionsDelta, 1);
+
+    // Re-running with same state yields 0 delta
+    const repeat = computeSpiralSyncDelta({
+      mode: "spiral-all",
+      state: {
+        pomodoroHistory: {
+          "2026-12-01": [{ start: startMs, end: endMs, minutes: 25, label: "Write spec" }],
+        },
+        workLog: {
+          "2026-12-01": {
+            "write-spec": [[span[0], span[1]], [700, 730], [750, null]],
+            "🤖 codex: fix tests": [[800, 860]],
+          },
+        },
+      },
+      dayCutoffHour: 0,
+      workMinutes: 25,
+      syncState: res.nextSyncState,
+      todayKey: "2026-12-01",
+    });
+
+    assert.equal(repeat.coinsDelta, 0);
+    assert.equal(repeat.ticketsDelta, 0);
+  });
+
+  it("imports today's focus when requested without touching yesterday", () => {
+    const yStart = new Date(2026, 10, 30, 10, 0, 0).getTime();
+    const tStart = new Date(2026, 11, 1, 14, 0, 0).getTime();
+
+    const state = {
+      pomodoroHistory: {
+        "2026-11-30": [{ start: yStart, end: yStart + 25 * 60_000, minutes: 25 }],
+        "2026-12-01": [{ start: tStart, end: tStart + 25 * 60_000, minutes: 25 }],
+      },
+    };
+
+    const base = computeSpiralSyncDelta({
+      mode: "spiral-pomodoro",
+      state,
+      dayCutoffHour: 0,
+      workMinutes: 25,
+      syncState: createEmptySpiralSyncState(),
+      initializeBaselineOnly: true,
+      todayKey: "2026-12-01",
+    });
+    assert.equal(base.coinsDelta, 0);
+
+    const imported = importTodayFocus({
+      mode: "spiral-pomodoro",
+      state,
+      dayCutoffHour: 0,
+      workMinutes: 25,
+      syncState: base.nextSyncState,
+      todayKey: "2026-12-01",
+    });
+    assert.equal(imported.coinsDelta, 25);
+    assert.equal(imported.ticketsDelta, 1);
+  });
+});

@@ -1,0 +1,110 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { createDefaultData } from "../src/types.ts";
+import { awardFocus, canRollDice, getMaxBet, prestigeForCrown, rollDice } from "../src/engine/game.ts";
+import { resolveRank } from "../src/engine/ranks.ts";
+
+describe("rank ladder", () => {
+  it("resolves exact boundary thresholds and 454 coins as Herald V (54/100)", () => {
+    const r0 = resolveRank(0, "classic");
+    assert.equal(r0.tierName, "Herald");
+    assert.equal(r0.star, 1);
+    assert.equal(r0.progressCoins, 0);
+    assert.equal(r0.stepCoins, 100);
+
+    const r99 = resolveRank(99, "classic");
+    assert.equal(r99.tierName, "Herald");
+    assert.equal(r99.star, 1);
+    assert.equal(r99.progressCoins, 99);
+
+    const r100 = resolveRank(100, "classic");
+    assert.equal(r100.tierName, "Herald");
+    assert.equal(r100.star, 2);
+    assert.equal(r100.progressCoins, 0);
+
+    const r454 = resolveRank(454, "classic");
+    assert.equal(r454.tierName, "Herald");
+    assert.equal(r454.romanStar, "V");
+    assert.equal(r454.progressCoins, 54);
+    assert.equal(r454.stepCoins, 100);
+    assert.equal(r454.isMaxRank, false);
+
+    const rMax = resolveRank(8500, "classic");
+    assert.equal(rMax.tierName, "Immortal");
+    assert.equal(rMax.isMaxRank, true);
+  });
+
+  it("supports prestige reset at 8500+ while preserving crowns", () => {
+    const data = createDefaultData();
+    data.state.coins = 8499;
+    assert.equal(prestigeForCrown(data).ok, false);
+
+    data.state.coins = 8750;
+    const res = prestigeForCrown(data);
+    assert.equal(res.ok, true);
+    assert.equal(data.state.coins, 0);
+    assert.equal(data.state.crowns, 1);
+  });
+});
+
+describe("dice and focus economy", () => {
+  it("awards focus coins and tickets accurately", () => {
+    const data = createDefaultData();
+    awardFocus(data, { minutes: 25, completedSession: true });
+    assert.equal(data.state.coins, 25);
+    assert.equal(data.state.totalFocusCoins, 25);
+    assert.equal(data.state.tickets, 1);
+    assert.equal(data.state.completedSessions, 1);
+
+    awardFocus(data, { minutes: 10, completedSession: false });
+    assert.equal(data.state.coins, 35);
+    assert.equal(data.state.tickets, 1);
+    assert.equal(data.state.completedSessions, 1);
+  });
+
+  it("enforces balanced mode 25% max bet and ticket consumption", () => {
+    const data = createDefaultData();
+    data.settings.gameMode = "balanced";
+    data.state.coins = 100;
+    data.state.tickets = 0;
+
+    assert.equal(canRollDice(data).ok, false);
+    assert.equal(getMaxBet(100, "balanced"), 25);
+
+    data.state.tickets = 1;
+    assert.equal(rollDice(data, 30).ok, false);
+
+    // rng = 0.9 -> roll 8 (+4x)
+    const win = rollDice(data, 25, { rng: () => 0.9, now: 1234 });
+    assert.equal(win.ok, true);
+    assert.equal(win.record?.roll, 8);
+    assert.equal(win.record?.appliedDelta, 100);
+    assert.equal(data.state.coins, 200);
+    assert.equal(data.state.tickets, 0);
+    assert.equal(data.state.totalDiceNet, 100);
+  });
+
+  it("truncates fractional multipliers and clamps coins at 0 with no debt in classic mode", () => {
+    const data = createDefaultData();
+    data.settings.gameMode = "classic";
+    data.state.coins = 10;
+
+    assert.equal(getMaxBet(10, "classic"), 10);
+
+    // rng = 0.55 -> roll 5 (+0.5x), bet 5 => Math.trunc(2.5) = 2
+    const halfWin = rollDice(data, 5, { rng: () => 0.55, now: 100 });
+    assert.equal(halfWin.ok, true);
+    assert.equal(halfWin.record?.roll, 5);
+    assert.equal(halfWin.record?.rawDelta, 2);
+    assert.equal(data.state.coins, 12);
+
+    // rng = 0.0 -> roll 1 (-4x), all-in 12 => rawDelta -48, clamped to 0 (appliedDelta = -12)
+    const bust = rollDice(data, 12, { rng: () => 0.0, now: 200 });
+    assert.equal(bust.ok, true);
+    assert.equal(bust.record?.roll, 1);
+    assert.equal(bust.record?.rawDelta, -48);
+    assert.equal(bust.record?.appliedDelta, -12);
+    assert.equal(data.state.coins, 0);
+    assert.equal(data.state.totalDiceNet, -10);
+  });
+});

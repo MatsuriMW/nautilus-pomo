@@ -1,0 +1,26 @@
+{
+  "name": "nautilus-pomo",
+  "version": "0.1.0",
+  "description": "Minimalist status-bar Pomodoro timer with a ladder rank, prestige crowns, and 8-sided dice game. Works standalone or synced with Nautilus Spiral.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "build": "node esbuild.config.mjs",
+    "build:sync": "node esbuild.config.mjs --sync-vault"
+  },
+  "keywords": [
+    "obsidian",
+    "obsidian-plugin",
+    "pomodoro",
+    "gamification",
+    "productivity"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "obsidian": "^1.7.2",
+    "typescript": "^5.8.0"
+  }
+}

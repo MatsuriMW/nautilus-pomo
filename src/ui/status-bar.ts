@@ -1,0 +1,110 @@
+import { formatCountdown } from "../engine/timer.ts";
+import { resolveRank, formatRankLabel } from "../engine/ranks.ts";
+import { isZhLocale, tr } from "../i18n.ts";
+import type { PomoGameData, TimerPhase, TimerStatus } from "../types.ts";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const RING_R = 6;
+const RING_CIRC = 2 * Math.PI * RING_R;
+
+export interface StatusBarViewState {
+  phase: TimerPhase;
+  status: TimerStatus;
+  remainingMs: number;
+  progress: number;
+  isSpiralLinked: boolean;
+}
+
+export interface StatusBarHandlers {
+  onToggleStartPause: () => void;
+  onSwitchPhase: () => void;
+  onReset: () => void;
+  onOpenModal: () => void;
+}
+
+export class PomoStatusBar {
+  private rootEl: HTMLElement;
+  private ringProgressEl: SVGCircleElement;
+  private timeEl: HTMLElement;
+  private coinEl: HTMLElement;
+  private rankEl: HTMLElement;
+  private tooltipAttached = false;
+
+  constructor(containerEl: HTMLElement, handlers: StatusBarHandlers) {
+    this.rootEl = containerEl;
+    this.rootEl.addClass("np-status-pill");
+
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("class", "np-status-ring");
+
+    const bgCircle = document.createElementNS(SVG_NS, "circle");
+    bgCircle.setAttribute("cx", "8");
+    bgCircle.setAttribute("cy", "8");
+    bgCircle.setAttribute("r", String(RING_R));
+    bgCircle.setAttribute("class", "np-status-ring-bg");
+    svg.appendChild(bgCircle);
+
+    this.ringProgressEl = document.createElementNS(SVG_NS, "circle");
+    this.ringProgressEl.setAttribute("cx", "8");
+    this.ringProgressEl.setAttribute("cy", "8");
+    this.ringProgressEl.setAttribute("r", String(RING_R));
+    this.ringProgressEl.setAttribute("stroke-dasharray", RING_CIRC.toFixed(2));
+    this.ringProgressEl.setAttribute("stroke-dashoffset", RING_CIRC.toFixed(2));
+    this.ringProgressEl.setAttribute("class", "np-status-ring-fg");
+    svg.appendChild(this.ringProgressEl);
+
+    this.rootEl.appendChild(svg);
+
+    this.timeEl = this.rootEl.createSpan({ cls: "np-status-time", text: "25:00" });
+    this.rootEl.createSpan({ cls: "np-status-sep", text: "·" });
+    this.coinEl = this.rootEl.createSpan({ cls: "np-status-coins", text: "🪙 0" });
+    this.rankEl = this.rootEl.createSpan({ cls: "np-status-rank", text: "" });
+
+    this.rootEl.addEventListener("click", (evt: MouseEvent) => {
+      evt.preventDefault();
+      if (evt.metaKey || evt.ctrlKey) {
+        handlers.onOpenModal();
+      } else if (evt.shiftKey) {
+        handlers.onReset();
+      } else {
+        handlers.onToggleStartPause();
+      }
+    });
+
+    this.rootEl.addEventListener("contextmenu", (evt: MouseEvent) => {
+      evt.preventDefault();
+      handlers.onSwitchPhase();
+    });
+  }
+
+  update(data: PomoGameData, view: StatusBarViewState): void {
+    const dashOffset = RING_CIRC * (1 - Math.min(1, Math.max(0, view.progress)));
+    this.ringProgressEl.setAttribute("stroke-dashoffset", dashOffset.toFixed(2));
+
+    this.rootEl.toggleClass("is-running", view.status === "running");
+    this.rootEl.toggleClass("is-paused", view.status === "paused");
+    this.rootEl.toggleClass("is-break", view.phase === "break");
+
+    this.timeEl.setText(formatCountdown(view.remainingMs));
+    this.coinEl.setText(`🪙 ${data.state.coins}`);
+
+    if (data.settings.showRankInStatusBar) {
+      const rank = resolveRank(data.state.coins, data.settings.rankTheme);
+      const label = formatRankLabel(rank, isZhLocale());
+      const crownText = data.state.crowns > 0 ? ` 👑×${data.state.crowns}` : "";
+      this.rankEl.setText(`${rank.icon}${crownText}`);
+      this.rankEl.setAttribute("aria-label", label);
+      this.rankEl.show();
+    } else {
+      this.rankEl.hide();
+    }
+
+    const tip = view.isSpiralLinked ? tr("statusTooltipSpiral") : tr("statusTooltip");
+    if (!this.tooltipAttached || this.rootEl.getAttribute("aria-label") !== tip) {
+      this.rootEl.setAttribute("aria-label", tip);
+      this.rootEl.setAttribute("title", tip);
+      this.tooltipAttached = true;
+    }
+  }
+}
