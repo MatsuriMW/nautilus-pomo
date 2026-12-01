@@ -169,6 +169,13 @@ export class PomoFloatingPill {
     } else {
       this.taskEl.hide();
     }
+
+    // Re-clamp horizontal/vertical bounds after content width changes
+    const curLeft = parseFloat(this.el.style.left);
+    const curTop = parseFloat(this.el.style.top);
+    if (Number.isFinite(curLeft) && Number.isFinite(curTop)) {
+      this.applyClampedCoords(curLeft, curTop);
+    }
   }
 
   triggerCompletePulse(): void {

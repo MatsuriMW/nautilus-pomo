@@ -9,7 +9,7 @@ import {
   prestigeForCrown,
   rollDice,
 } from "../engine/game.ts";
-import { formatRankLabel, getRankLadder, resolveRank } from "../engine/ranks.ts";
+import { formatRankLabel, getRankLadder, resolveRank, type RankStep } from "../engine/ranks.ts";
 import { formatCountdown, type TimerSnapshot } from "../engine/timer.ts";
 import { isZhLocale, tr } from "../i18n.ts";
 import type { PomoGameData } from "../types.ts";
@@ -24,6 +24,10 @@ import {
   type SoundOptions,
 } from "./sound.ts";
 import { renderLeverageTrendSvg } from "./trend-chart.ts";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const DIAL_R = 54;
+const DIAL_CIRC = 2 * Math.PI * DIAL_R;
 
 export interface GameModalHost {
   getData(): PomoGameData;
@@ -40,14 +44,15 @@ export interface GameModalHost {
   syncSpiralNow(showNotice?: boolean): Promise<number>;
   updateDurations(workMinutes: number, breakMinutes: number): Promise<void>;
   toggleTimer(): void;
+  switchPhase(): void;
+  resetTimer(): void;
   toggleFloatingWidget(): Promise<void>;
 }
 
 export class PomoGameModal extends Modal {
   private host: GameModalHost;
-  private viewMode: "main" | "log" = "main";
+  private topTab: "console" | "logs" | "ladder" = "console";
   private logTab: "rolls" | "focus" = "rolls";
-  private ladderExpanded = false;
   private spiralCandidates: SpiralTaskCandidate[] = [];
   private spiralCandidatesLoaded = false;
   private lastBanner: { ok: boolean; text: string } | null = null;
@@ -63,7 +68,14 @@ export class PomoGameModal extends Modal {
   private sweepTimeouts: number[] = [];
   private coinAnimRaf: number | null = null;
   private modalTickInterval: number | null = null;
-  private countdownEl: HTMLElement | null = null;
+
+  // Live dial DOM handles updated every 500ms without full re-render
+  private dialWrapEl: HTMLElement | null = null;
+  private dialArcEl: SVGCircleElement | null = null;
+  private dialTimeEl: HTMLElement | null = null;
+  private dialPhaseEl: HTMLElement | null = null;
+  private dialPlayBtnEl: HTMLElement | null = null;
+  private lastDialStatus: string | null = null;
 
   constructor(app: App, host: GameModalHost) {
     super(app);
@@ -77,17 +89,7 @@ export class PomoGameModal extends Modal {
       void this.loadSpiralCandidates();
     }
     this.modalTickInterval = window.setInterval(() => {
-      if (this.countdownEl) {
-        const snap = this.host.getTimerSnapshot();
-        const labelEl = this.countdownEl.querySelector(".np-timer-pill-text");
-        const txt = `${snap.phase === "work" ? tr("phaseWork") : tr("phaseBreak")} · ${formatCountdown(snap.remainingMs)}`;
-        if (labelEl) {
-          labelEl.textContent = txt;
-        } else {
-          this.countdownEl.setText(txt);
-        }
-        this.countdownEl.toggleClass("is-running", snap.status === "running");
-      }
+      this.syncLiveDial();
     }, 500);
   }
 
@@ -102,7 +104,7 @@ export class PomoGameModal extends Modal {
       this.modalTickInterval = null;
     }
     this.rolling = false;
-    this.countdownEl = null;
+    this.clearDialRefs();
     this.contentEl.empty();
   }
 
@@ -111,11 +113,39 @@ export class PomoGameModal extends Modal {
     this.render();
   }
 
+  private clearDialRefs(): void {
+    this.dialWrapEl = null;
+    this.dialArcEl = null;
+    this.dialTimeEl = null;
+    this.dialPhaseEl = null;
+    this.dialPlayBtnEl = null;
+    this.lastDialStatus = null;
+  }
+
+  private syncLiveDial(): void {
+    if (!this.dialWrapEl || !this.dialArcEl || !this.dialTimeEl || !this.dialPhaseEl) return;
+    const snap = this.host.getTimerSnapshot();
+    const dashOffset = DIAL_CIRC * (1 - Math.min(1, Math.max(0, snap.progress)));
+    this.dialArcEl.setAttribute("stroke-dashoffset", dashOffset.toFixed(2));
+    this.dialTimeEl.setText(formatCountdown(snap.remainingMs));
+    this.dialPhaseEl.setText(snap.phase === "work" ? tr("phaseWork") : tr("phaseBreak"));
+
+    this.dialWrapEl.toggleClass("is-running", snap.status === "running");
+    this.dialWrapEl.toggleClass("is-paused", snap.status === "paused");
+    this.dialWrapEl.toggleClass("is-break", snap.phase === "break");
+
+    if (this.dialPlayBtnEl && this.lastDialStatus !== snap.status) {
+      this.lastDialStatus = snap.status;
+      this.dialPlayBtnEl.empty();
+      attachLucide(this.dialPlayBtnEl, snap.status === "running" ? "pause" : "play", "np-lucide-sm");
+    }
+  }
+
   private async loadSpiralCandidates(): Promise<void> {
     try {
       this.spiralCandidates = await this.host.getSpiralTaskCandidates();
       this.spiralCandidatesLoaded = true;
-      if (!this.rolling && this.viewMode === "main") {
+      if (!this.rolling && this.topTab === "console") {
         this.render();
       }
     } catch {
@@ -133,28 +163,36 @@ export class PomoGameModal extends Modal {
   private render(): void {
     const { contentEl } = this;
     contentEl.empty();
-    this.countdownEl = null;
+    this.clearDialRefs();
 
-    if (this.viewMode === "log") {
-      this.renderLogView(contentEl);
-    } else {
-      this.renderMainView(contentEl);
-    }
-  }
-
-  private renderMainView(root: HTMLElement): void {
     const data = this.host.getData();
-    const useZh = isZhLocale();
-    const rank = resolveRank(data.state.coins, data.settings.rankTheme);
 
-    // Header bar
-    const header = root.createDiv({ cls: "np-modal-header" });
-    const titleWrap = header.createDiv({ cls: "np-modal-title-wrap" });
-    attachLucide(titleWrap, "dices", "np-lucide-title");
-    titleWrap.createEl("h3", { text: tr("pluginName"), cls: "np-modal-title" });
+    // Top navigation bar
+    const topBar = contentEl.createDiv({ cls: "np-console-topbar" });
 
-    const headerActions = header.createDiv({ cls: "np-header-actions" });
-    const pinBtn = headerActions.createEl("button", {
+    const brand = topBar.createDiv({ cls: "np-modal-title-wrap" });
+    attachLucide(brand, "dices", "np-lucide-title");
+    brand.createEl("h3", { text: tr("pluginName"), cls: "np-modal-title" });
+
+    const navTabs = topBar.createDiv({ cls: "np-nav-seg" });
+    const tabs: Array<{ id: "console" | "logs" | "ladder"; label: string }> = [
+      { id: "console", label: tr("tabConsole") },
+      { id: "logs", label: tr("tabLogs") },
+      { id: "ladder", label: tr("tabLadder") },
+    ];
+    for (const tb of tabs) {
+      const btn = navTabs.createEl("button", {
+        cls: `np-nav-btn ${this.topTab === tb.id ? "is-active" : ""}`,
+        text: tb.label,
+      });
+      btn.addEventListener("click", () => {
+        if (this.rolling || this.topTab === tb.id) return;
+        this.topTab = tb.id;
+        this.render();
+      });
+    }
+
+    const pinBtn = topBar.createEl("button", {
       cls: `np-pin-btn ${data.settings.floatingWidget ? "is-pinned" : ""}`,
     });
     attachLucide(pinBtn, "pin", "np-lucide-sm");
@@ -165,53 +203,131 @@ export class PomoGameModal extends Modal {
       this.render();
     });
 
+    if (this.topTab === "console") {
+      this.renderConsoleTab(contentEl, data);
+    } else if (this.topTab === "logs") {
+      this.renderLogsTab(contentEl, data);
+    } else {
+      this.renderLadderTab(contentEl, data);
+    }
+  }
+
+  private renderConsoleTab(root: HTMLElement, data: PomoGameData): void {
+    const useZh = isZhLocale();
+    const rank = resolveRank(data.state.coins, data.settings.rankTheme);
     const snap = this.host.getTimerSnapshot();
-    const timerBtn = headerActions.createEl("button", {
-      cls: `np-timer-pill ${snap.status === "running" ? "is-running" : ""}`,
+    const spiralLinked = this.host.isSpiralLinked();
+
+    const grid = root.createDiv({ cls: "np-cockpit" });
+
+    // ─────────────────────────────────────────────────────────────────────
+    // LEFT COLUMN: Radial Chrono-Dial + Controls + Context Deck
+    // ─────────────────────────────────────────────────────────────────────
+    const leftCol = grid.createDiv({ cls: "np-pane np-pane-chrono" });
+
+    const dialWrap = leftCol.createDiv({ cls: "np-dial-wrap" });
+    this.dialWrapEl = dialWrap;
+
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 148 148");
+    svg.setAttribute("class", "np-dial-svg");
+
+    // 12 subtle bezel ticks
+    for (let i = 0; i < 12; i++) {
+      const angle = (i * 30 * Math.PI) / 180;
+      const r1 = 64;
+      const r2 = i % 3 === 0 ? 69 : 67.5;
+      const tick = document.createElementNS(SVG_NS, "line");
+      tick.setAttribute("x1", (74 + Math.cos(angle) * r1).toFixed(1));
+      tick.setAttribute("y1", (74 + Math.sin(angle) * r1).toFixed(1));
+      tick.setAttribute("x2", (74 + Math.cos(angle) * r2).toFixed(1));
+      tick.setAttribute("y2", (74 + Math.sin(angle) * r2).toFixed(1));
+      tick.setAttribute("class", i % 3 === 0 ? "np-dial-tick-major" : "np-dial-tick");
+      svg.appendChild(tick);
+    }
+
+    const track = document.createElementNS(SVG_NS, "circle");
+    track.setAttribute("cx", "74");
+    track.setAttribute("cy", "74");
+    track.setAttribute("r", String(DIAL_R));
+    track.setAttribute("class", "np-dial-track");
+    svg.appendChild(track);
+
+    const arc = document.createElementNS(SVG_NS, "circle");
+    arc.setAttribute("cx", "74");
+    arc.setAttribute("cy", "74");
+    arc.setAttribute("r", String(DIAL_R));
+    arc.setAttribute("stroke-dasharray", DIAL_CIRC.toFixed(2));
+    arc.setAttribute("stroke-dashoffset", DIAL_CIRC.toFixed(2));
+    arc.setAttribute("class", "np-dial-arc");
+    svg.appendChild(arc);
+    this.dialArcEl = arc;
+
+    dialWrap.appendChild(svg);
+
+    const dialCenter = dialWrap.createDiv({ cls: "np-dial-center" });
+    this.dialTimeEl = dialCenter.createDiv({ cls: "np-dial-time", text: formatCountdown(snap.remainingMs) });
+    this.dialPhaseEl = dialCenter.createDiv({
+      cls: "np-dial-phase",
+      text: snap.phase === "work" ? tr("phaseWork") : tr("phaseBreak"),
     });
-    attachLucide(timerBtn, snap.status === "running" ? "pause" : "play", "np-lucide-xs");
-    timerBtn.createSpan({
-      cls: "np-timer-pill-text",
-      text: `${snap.phase === "work" ? tr("phaseWork") : tr("phaseBreak")} · ${formatCountdown(snap.remainingMs)}`,
-    });
-    this.countdownEl = timerBtn;
-    timerBtn.addEventListener("click", () => {
+
+    // Control Trio
+    const controls = leftCol.createDiv({ cls: "np-dial-controls" });
+    if (!spiralLinked) {
+      const switchBtn = controls.createEl("button", { cls: "np-dial-icon-btn" });
+      attachLucide(switchBtn, "repeat", "np-lucide-xs");
+      switchBtn.setAttribute("title", tr("dialSwitchTip"));
+      switchBtn.addEventListener("click", () => {
+        this.host.switchPhase();
+        window.setTimeout(() => this.syncLiveDial(), 40);
+      });
+    }
+
+    const playBtn = controls.createEl("button", { cls: "np-dial-play-btn mod-cta" });
+    this.dialPlayBtnEl = playBtn;
+    playBtn.setAttribute("title", tr("dialToggleTip"));
+    playBtn.addEventListener("click", () => {
       this.host.toggleTimer();
       window.setTimeout(() => this.render(), 60);
     });
 
-    if (this.lastBanner) {
-      root.createDiv({
-        cls: `np-banner ${this.lastBanner.ok ? "is-win" : "is-loss"}`,
-        text: this.lastBanner.text,
-      });
-    }
-
-    // Card 1: Durations / Spiral link + Task picker
-    const durCard = root.createDiv({ cls: "np-card" });
-    if (this.host.isSpiralLinked()) {
-      const linkRow = durCard.createDiv({ cls: "np-spiral-row" });
-      const badge = linkRow.createSpan({ cls: "np-spiral-badge" });
-      attachLucide(badge, "orbit", "np-lucide-sm");
-      badge.createSpan({ text: tr("linkedSpiral") });
-
-      const syncBtn = linkRow.createEl("button", { cls: "np-btn np-btn-ghost" });
+    if (spiralLinked) {
+      const syncBtn = controls.createEl("button", { cls: "np-dial-icon-btn" });
       attachLucide(syncBtn, "refresh-cw", "np-lucide-xs");
-      syncBtn.createSpan({ text: tr("syncNow") });
+      syncBtn.setAttribute("title", tr("syncNow"));
       syncBtn.addEventListener("click", async () => {
         await this.host.syncSpiralNow(true);
         await this.loadSpiralCandidates();
         this.render();
       });
+    } else {
+      const resetBtn = controls.createEl("button", { cls: "np-dial-icon-btn" });
+      attachLucide(resetBtn, "rotate-ccw", "np-lucide-xs");
+      resetBtn.setAttribute("title", tr("dialResetTip"));
+      resetBtn.addEventListener("click", () => {
+        this.host.resetTimer();
+        window.setTimeout(() => this.syncLiveDial(), 40);
+      });
+    }
+
+    this.syncLiveDial();
+
+    // Context Dock (Standalone durations + task OR Spiral task picker)
+    const contextDock = leftCol.createDiv({ cls: "np-context-dock" });
+    if (spiralLinked) {
+      const linkBadge = contextDock.createDiv({ cls: "np-spiral-badge" });
+      attachLucide(linkBadge, "orbit", "np-lucide-sm");
+      linkBadge.createSpan({ text: tr("linkedSpiral") });
 
       const activeLabel = this.host.getActiveTaskLabel();
       if (activeLabel) {
-        durCard.createDiv({
+        contextDock.createDiv({
           cls: "np-spiral-task",
           text: `${tr("activeTaskPrefix")} ${activeLabel}`,
         });
       } else if (this.spiralCandidatesLoaded && this.spiralCandidates.length > 0 && snap.status !== "running") {
-        const pickerRow = durCard.createDiv({ cls: "np-spiral-picker" });
+        const pickerRow = contextDock.createDiv({ cls: "np-spiral-picker" });
         const selectEl = pickerRow.createEl("select", { cls: "np-spiral-select" });
         selectEl.createEl("option", { value: "-1", text: tr("spiralTaskPickerDefault") });
         this.spiralCandidates.forEach((cand, idx) => {
@@ -219,7 +335,7 @@ export class PomoGameModal extends Modal {
           const label = `${prefix}${cand.label}`;
           selectEl.createEl("option", {
             value: String(idx),
-            text: label.length > 36 ? `${label.slice(0, 35)}…` : label,
+            text: label.length > 26 ? `${label.slice(0, 25)}…` : label,
           });
         });
         const startTaskBtn = pickerRow.createEl("button", {
@@ -235,33 +351,31 @@ export class PomoGameModal extends Modal {
       }
     } else {
       if (this.host.isSpiralModeSelected()) {
-        durCard.createDiv({ cls: "np-fallback-note", text: tr("spiralMissingFallback") });
+        contextDock.createDiv({ cls: "np-fallback-note", text: tr("spiralMissingFallback") });
       }
-      const durHead = durCard.createDiv({ cls: "np-card-title-row" });
-      attachLucide(durHead, "clock", "np-lucide-sm");
-      durHead.createSpan({ text: useZh ? "番茄时长与任务" : "Durations & Task" });
+      const durRow = contextDock.createDiv({ cls: "np-mini-dur-row" });
 
-      const row = durCard.createDiv({ cls: "np-duration-row" });
-
-      const workGroup = row.createDiv({ cls: "np-input-group" });
-      workGroup.createSpan({ text: tr("workMinLabel"), cls: "np-input-label" });
-      const workInput = workGroup.createEl("input", {
+      const wWrap = durRow.createDiv({ cls: "np-mini-dur" });
+      wWrap.createSpan({ text: tr("phaseWork"), cls: "np-mini-dur-lbl" });
+      const workInput = wWrap.createEl("input", {
         type: "number",
-        cls: "np-num-input",
+        cls: "np-mini-num",
         value: String(data.settings.workMinutes),
       });
       workInput.min = "1";
       workInput.max = "240";
+      wWrap.createSpan({ text: "m", cls: "np-mini-dur-unit" });
 
-      const breakGroup = row.createDiv({ cls: "np-input-group" });
-      breakGroup.createSpan({ text: tr("breakMinLabel"), cls: "np-input-label" });
-      const breakInput = breakGroup.createEl("input", {
+      const bWrap = durRow.createDiv({ cls: "np-mini-dur" });
+      bWrap.createSpan({ text: tr("phaseBreak"), cls: "np-mini-dur-lbl" });
+      const breakInput = bWrap.createEl("input", {
         type: "number",
-        cls: "np-num-input",
+        cls: "np-mini-num",
         value: String(data.settings.breakMinutes),
       });
       breakInput.min = "1";
       breakInput.max = "120";
+      bWrap.createSpan({ text: "m", cls: "np-mini-dur-unit" });
 
       const commitDurations = async () => {
         const w = Math.min(240, Math.max(1, Math.round(Number(workInput.value) || data.settings.workMinutes)));
@@ -273,8 +387,7 @@ export class PomoGameModal extends Modal {
       workInput.addEventListener("change", commitDurations);
       breakInput.addEventListener("change", commitDurations);
 
-      const taskRow = durCard.createDiv({ cls: "np-task-row" });
-      const taskInput = taskRow.createEl("input", {
+      const taskInput = contextDock.createEl("input", {
         type: "text",
         cls: "np-task-input",
         placeholder: tr("taskPlaceholder"),
@@ -292,57 +405,49 @@ export class PomoGameModal extends Modal {
       taskInput.addEventListener("blur", saveTask);
     }
 
-    // Card 2: Tier-Colored Achievements & Prestige
-    const achCard = root.createDiv({ cls: "np-card np-ach-card" });
-    achCard.style.setProperty("--np-tier-color", rank.color);
+    // ─────────────────────────────────────────────────────────────────────
+    // RIGHT COLUMN: Rank Telemetry + Tactile 2×4 Dice Console
+    // ─────────────────────────────────────────────────────────────────────
+    const rightCol = grid.createDiv({ cls: "np-pane np-pane-game" });
 
-    const achHead = achCard.createDiv({ cls: "np-card-title-row" });
-    attachLucide(achHead, "trophy", "np-lucide-sm");
-    achHead.createSpan({ text: tr("achievements") });
+    // Top: Rank Telemetry
+    const telemetry = rightCol.createDiv({ cls: "np-telemetry" });
+    telemetry.style.setProperty("--np-tier-color", rank.color);
 
-    const rankPill = achCard.createDiv({ cls: "np-rank-pill" });
-    const rankNameWrap = rankPill.createSpan({ cls: "np-rank-name" });
-    rankNameWrap.appendChild(createRankCrestSvg(rank.tierIndex, rank.color, 16));
-    rankNameWrap.createSpan({ text: `${tr("currentRank")}: ${formatRankLabel(rank, useZh)}` });
+    const telTop = telemetry.createDiv({ cls: "np-tel-top" });
+    const telRankSide = telTop.createDiv({ cls: "np-tel-rank-side" });
+    const medallion = telRankSide.createDiv({ cls: "np-medallion" });
+    medallion.appendChild(createRankCrestSvg(rank.tierIndex, rank.color, 20));
 
-    const starsWrap = rankPill.createSpan({ cls: "np-rank-stars" });
+    const rankMeta = telRankSide.createDiv({ cls: "np-tel-rank-meta" });
+    const rankTitleRow = rankMeta.createDiv({ cls: "np-tel-rank-title" });
+    rankTitleRow.createSpan({ text: formatRankLabel(rank, useZh) });
+    if (data.state.crowns > 0) {
+      const crownTag = rankTitleRow.createSpan({ cls: "np-crown-tag" });
+      crownTag.appendChild(createCrownSvg(11));
+      crownTag.createSpan({ text: `×${data.state.crowns}` });
+    }
+    const starsRow = rankMeta.createDiv({ cls: "np-rank-stars" });
     for (let i = 0; i < rank.starsCount; i++) {
-      starsWrap.createSpan({ text: "★", cls: "np-star" });
+      starsRow.createSpan({ text: "★", cls: "np-star" });
     }
 
-    const totalRow = achCard.createDiv({ cls: "np-stat-row" });
-    const totalLeft = totalRow.createSpan({ cls: "np-inline-label" });
-    totalLeft.createSpan({ text: `${tr("totalLabel")} (` });
-    totalLeft.appendChild(createCrownSvg(12));
-    totalLeft.createSpan({ text: ` ×${data.state.crowns}):` });
-
-    const totalRight = totalRow.createSpan({ cls: "np-stat-strong np-coin-inline" });
+    const telCoinSide = telTop.createDiv({ cls: "np-tel-coin-side" });
     if (this.lastRollEffect) {
       const d = this.lastRollEffect.appliedDelta;
-      totalRight.createSpan({
+      telCoinSide.createSpan({
         cls: `np-delta-pill ${d >= 0 ? "is-pos" : "is-neg"}`,
         text: `${d >= 0 ? "+" : ""}${d}`,
       });
     }
-    const totalCoinNumEl = totalRight.createSpan({ text: String(data.state.coins) });
-    totalRight.appendChild(createCoinSvg(13));
-
+    const coinHero = telCoinSide.createSpan({ cls: "np-coin-hero", text: String(data.state.coins) });
+    telCoinSide.appendChild(createCoinSvg(16));
     if (this.lastRollEffect && this.lastRollEffect.coinsFrom !== this.lastRollEffect.coinsTo) {
-      this.animateCoinNumber(totalCoinNumEl, this.lastRollEffect.coinsFrom, this.lastRollEffect.coinsTo);
+      this.animateCoinNumber(coinHero, this.lastRollEffect.coinsFrom, this.lastRollEffect.coinsTo);
     }
 
-    const progRow = achCard.createDiv({ cls: "np-stat-row" });
-    if (rank.isMaxRank) {
-      progRow.createSpan({ text: tr("maxRankReached") });
-      progRow.createSpan({ text: "MAX", cls: "np-stat-strong" });
-    } else {
-      progRow.createSpan({ text: tr("progressToNext") });
-      const progRight = progRow.createSpan({ cls: "np-stat-strong np-coin-inline" });
-      progRight.createSpan({ text: `${rank.progressCoins} / ${rank.stepCoins}` });
-      progRight.appendChild(createCoinSvg(12));
-    }
-
-    const barTrack = achCard.createDiv({ cls: "np-progress-track" });
+    // Progress bar & Prestige row
+    const barTrack = telemetry.createDiv({ cls: "np-progress-track" });
     const pct = rank.isMaxRank
       ? 100
       : rank.stepCoins > 0
@@ -351,12 +456,11 @@ export class PomoGameModal extends Modal {
     const barFill = barTrack.createDiv({ cls: "np-progress-fill" });
     barFill.style.width = `${pct.toFixed(1)}%`;
 
+    const telFoot = telemetry.createDiv({ cls: "np-tel-foot" });
     if (rank.isMaxRank) {
-      const prestigeRow = achCard.createDiv({ cls: "np-prestige-row" });
-      const prestigeBtn = prestigeRow.createEl("button", {
-        cls: "np-btn np-btn-prestige",
-      });
-      prestigeBtn.appendChild(createCrownSvg(13));
+      telFoot.createSpan({ text: tr("maxRankReached"), cls: "np-tel-sub" });
+      const prestigeBtn = telFoot.createEl("button", { cls: "np-btn np-btn-prestige" });
+      prestigeBtn.appendChild(createCrownSvg(12));
       prestigeBtn.createSpan({ text: tr("prestigeBtn").replace(/\s*👑$/, "") });
       prestigeBtn.addEventListener("click", async () => {
         const res = prestigeForCrown(data);
@@ -372,40 +476,41 @@ export class PomoGameModal extends Modal {
       const ladder = getRankLadder(data.settings.rankTheme);
       const topStep = ladder[ladder.length - 1];
       const topName = useZh ? topStep.zhTierName : topStep.tierName;
-      const teaserEl = achCard.createDiv({ cls: "np-prestige-teaser" });
-      teaserEl.appendChild(createCrownSvg(11));
-      teaserEl.createSpan({ text: tr("prestigeTeaser", { rank: topName }).replace(/\s*👑$/, "") });
+      telFoot.createSpan({
+        cls: "np-tel-sub",
+        text: `${rank.progressCoins} / ${rank.stepCoins} ${tr("coinsUnit")}`,
+      });
+      const teaser = telFoot.createSpan({ cls: "np-tel-teaser" });
+      teaser.appendChild(createCrownSvg(11));
+      teaser.createSpan({ text: `${topName} (8,500)` });
     }
 
-    // Card 3: Roll the Dice with 8-slot odds strip
-    const diceCard = root.createDiv({ cls: "np-card np-dice-card" });
-    if (this.lastRollEffect?.bigWin) diceCard.addClass("is-big-win");
-    if (this.lastRollEffect?.bigLoss) diceCard.addClass("is-big-loss");
+    // Bottom: Tactile 2×4 Dice Console
+    const arena = rightCol.createDiv({ cls: "np-arena np-dice-card" });
+    if (this.lastRollEffect?.bigWin) arena.addClass("is-big-win");
+    if (this.lastRollEffect?.bigLoss) arena.addClass("is-big-loss");
 
-    const diceTop = diceCard.createDiv({ cls: "np-card-head-row" });
-    const diceTitle = diceTop.createDiv({ cls: "np-card-title-row" });
-    attachLucide(diceTitle, "dices", "np-lucide-sm");
-    diceTitle.createSpan({ text: tr("rollTheDice") });
+    const arenaHead = arena.createDiv({ cls: "np-arena-head" });
+    const arenaTitle = arenaHead.createDiv({ cls: "np-arena-title" });
+    attachLucide(arenaTitle, "dices", "np-lucide-sm");
+    arenaTitle.createSpan({ text: tr("diceArenaTitle") });
 
+    const arenaMeta = arenaHead.createDiv({ cls: "np-arena-meta" });
     if (data.settings.gameMode === "balanced") {
-      const ticketBadge = diceTop.createSpan({
+      const ticketBadge = arenaMeta.createSpan({
         cls: `np-ticket-badge ${data.state.tickets > 0 ? "has-tickets" : ""}`,
       });
       attachLucide(ticketBadge, "ticket", "np-lucide-xs");
       ticketBadge.createSpan({ text: tr("ticketsLeft", { n: data.state.tickets }) });
     }
 
-    diceCard.createDiv({
-      cls: "np-card-sub",
-      text: data.settings.gameMode === "balanced" ? tr("diceSubtitleBalanced") : tr("diceSubtitleClassic"),
-    });
-
-    const oddsStrip = diceCard.createDiv({ cls: "np-odds-strip" });
+    // 2×4 Symmetrical Multiplier Pad
+    const padGrid = arena.createDiv({ cls: "np-odds-pad" });
     const slotEls: HTMLElement[] = [];
     for (let face = 1; face <= 8; face++) {
       const mult = DICE_MULTIPLIERS[face];
       const isPos = mult > 0;
-      const slot = oddsStrip.createDiv({
+      const slot = padGrid.createDiv({
         cls: `np-odds-slot ${isPos ? "is-pos" : "is-neg"}`,
       });
       if (this.lastRollEffect?.roll === face) {
@@ -416,10 +521,21 @@ export class PomoGameModal extends Modal {
       slotEls.push(slot);
     }
 
+    // Inline status / outcome line (stable height)
+    const statusLine = arena.createDiv({ cls: "np-arena-status" });
+    if (this.lastBanner) {
+      statusLine.addClass(this.lastBanner.ok ? "is-win" : "is-loss");
+      statusLine.setText(this.lastBanner.text);
+    } else {
+      statusLine.setText(
+        data.settings.gameMode === "balanced" ? tr("diceSubtitleBalanced") : tr("diceSubtitleClassic"),
+      );
+    }
+
     const maxBet = getMaxBet(data.state.coins, data.settings.gameMode);
     const check = canRollDice(data);
 
-    const diceControls = diceCard.createDiv({ cls: "np-dice-controls" });
+    const diceControls = arena.createDiv({ cls: "np-dice-controls" });
     const betInput = diceControls.createEl("input", {
       type: "number",
       cls: "np-bet-input",
@@ -438,16 +554,6 @@ export class PomoGameModal extends Modal {
     });
     rollBtn.disabled = !check.ok;
 
-    const viewMoreBtn = diceControls.createEl("button", {
-      cls: "np-btn np-btn-ghost",
-    });
-    attachLucide(viewMoreBtn, "bar-chart-2", "np-lucide-xs");
-    viewMoreBtn.createSpan({ text: tr("viewMore") });
-    viewMoreBtn.addEventListener("click", () => {
-      this.viewMode = "log";
-      this.render();
-    });
-
     const chipEntries: Array<{ el: HTMLButtonElement; val: number }> = [];
     const syncSelectedChip = () => {
       const cur = Math.floor(Number(betInput.value));
@@ -457,7 +563,8 @@ export class PomoGameModal extends Modal {
     };
 
     if (maxBet > 0) {
-      const chipsRow = diceCard.createDiv({ cls: "np-chips-row" });
+      const bottomMetaRow = arena.createDiv({ cls: "np-arena-bottom-meta" });
+      const chipsRow = bottomMetaRow.createDiv({ cls: "np-chips-row" });
       const fracs: Array<{ label: string; ratio: number }> = [
         { label: "10%", ratio: 0.1 },
         { label: "25%", ratio: 0.25 },
@@ -478,23 +585,28 @@ export class PomoGameModal extends Modal {
       }
       betInput.addEventListener("input", syncSelectedChip);
       syncSelectedChip();
-    }
 
-    if (!check.ok) {
-      diceCard.createDiv({
+      const netSign = data.state.totalDiceNet >= 0 ? "+" : "";
+      bottomMetaRow.createSpan({
+        cls: "np-focus-vs-dice",
+        text: tr("focusVsDice", {
+          focus: data.state.totalFocusCoins,
+          dice: `${netSign}${data.state.totalDiceNet}`,
+        }),
+      });
+    } else if (!check.ok) {
+      arena.createDiv({
         cls: "np-dice-hint",
         text: check.reason === "no_coins" ? tr("noCoinsHint") : tr("noTicketsHint"),
       });
     }
 
-    const netSign = data.state.totalDiceNet >= 0 ? "+" : "";
-    diceCard.createDiv({
-      cls: "np-focus-vs-dice",
-      text: tr("focusVsDice", {
-        focus: data.state.totalFocusCoins,
-        dice: `${netSign}${data.state.totalDiceNet}`,
-      }),
-    });
+    if (maxBet > 0 && !check.ok) {
+      arena.createDiv({
+        cls: "np-dice-hint",
+        text: tr("noTicketsHint"),
+      });
+    }
 
     const triggerRoll = () => {
       if (this.rolling || !check.ok) return;
@@ -509,7 +621,7 @@ export class PomoGameModal extends Modal {
       rollBtn.disabled = true;
       betInput.disabled = true;
       for (const c of chipEntries) c.el.disabled = true;
-      diceCard.removeClass("is-big-win", "is-big-loss");
+      arena.removeClass("is-big-win", "is-big-loss");
 
       const targetRoll = Math.floor(Math.random() * 8) + 1;
       const hops = 12;
@@ -577,82 +689,9 @@ export class PomoGameModal extends Modal {
         triggerRoll();
       }
     });
-
-    // Card 4: Collapsible Rank Ladder
-    const ladderCard = root.createDiv({ cls: "np-card np-ladder-card" });
-    const ladderToggle = ladderCard.createEl("button", {
-      cls: `np-ladder-toggle ${this.ladderExpanded ? "is-expanded" : ""}`,
-    });
-    const toggleLeft = ladderToggle.createSpan({ cls: "np-card-title-row" });
-    attachLucide(toggleLeft, "award", "np-lucide-sm");
-    toggleLeft.createSpan({ text: tr("rankLadder") });
-
-    const toggleRight = ladderToggle.createSpan({ cls: "np-ladder-toggle-right" });
-    const summaryRange = rank.nextCoins !== null
-      ? `${rank.minCoins} → ${rank.nextCoins}`
-      : `${rank.minCoins}+`;
-    toggleRight.createSpan({ cls: "np-ladder-summary", text: summaryRange });
-    attachLucide(toggleRight, "chevron-down", "np-lucide-xs np-ladder-chevron");
-
-    ladderToggle.addEventListener("click", () => {
-      this.ladderExpanded = !this.ladderExpanded;
-      this.render();
-    });
-
-    if (this.ladderExpanded) {
-      const tableWrap = ladderCard.createDiv({ cls: "np-ladder-scroll" });
-      const table = tableWrap.createEl("table", { cls: "np-table" });
-      const thead = table.createEl("thead");
-      const hrow = thead.createEl("tr");
-      hrow.createEl("th", { text: tr("colRank") });
-      hrow.createEl("th", { text: tr("colStar") });
-      hrow.createEl("th", { text: tr("colCoinsReq") });
-
-      const tbody = table.createEl("tbody");
-      const ladder = getRankLadder(data.settings.rankTheme);
-      let activeRowEl: HTMLElement | null = null;
-      for (const step of ladder) {
-        const trEl = tbody.createEl("tr");
-        const isCurrent = step.tierIndex === rank.tierIndex && step.star === rank.star;
-        if (isCurrent) {
-          trEl.addClass("is-current-rank");
-          activeRowEl = trEl;
-        }
-        const rankCell = trEl.createEl("td");
-        const cellInner = rankCell.createSpan({ cls: "np-rank-cell" });
-        cellInner.appendChild(createRankCrestSvg(step.tierIndex, step.color, 13));
-        cellInner.createSpan({ text: useZh ? step.zhTierName : step.tierName });
-
-        trEl.createEl("td", { text: step.romanStar || "★" });
-        const rangeText = step.nextCoins !== null
-          ? `${step.minCoins} → ${step.nextCoins}`
-          : `${step.minCoins}+`;
-        trEl.createEl("td", { text: rangeText, cls: "np-mono" });
-      }
-
-      if (activeRowEl) {
-        window.requestAnimationFrame(() => {
-          activeRowEl?.scrollIntoView({ block: "nearest" });
-        });
-      }
-    }
   }
 
-  private renderLogView(root: HTMLElement): void {
-    const data = this.host.getData();
-
-    const header = root.createDiv({ cls: "np-modal-header" });
-    const titleWrap = header.createDiv({ cls: "np-modal-title-wrap" });
-    attachLucide(titleWrap, "bar-chart-2", "np-lucide-title");
-    titleWrap.createEl("h3", { text: tr("rollLogTitle"), cls: "np-modal-title" });
-
-    const headerActions = header.createDiv({ cls: "np-header-actions" });
-    const backBtn = headerActions.createEl("button", { cls: "np-btn np-btn-ghost", text: tr("backBtn") });
-    backBtn.addEventListener("click", () => {
-      this.viewMode = "main";
-      this.render();
-    });
-
+  private renderLogsTab(root: HTMLElement, data: PomoGameData): void {
     const tabs = root.createDiv({ cls: "np-tabs" });
     const rollsTabBtn = tabs.createEl("button", {
       cls: `np-tab ${this.logTab === "rolls" ? "is-active" : ""}`,
@@ -672,23 +711,13 @@ export class PomoGameModal extends Modal {
     });
 
     if (this.logTab === "rolls") {
-      this.renderRollsTab(root, data);
+      this.renderRollsSubtab(root, data);
     } else {
-      this.renderFocusTab(root, data);
+      this.renderFocusSubtab(root, data);
     }
-
-    const footer = root.createDiv({ cls: "np-modal-footer" });
-    const bottomBack = footer.createEl("button", {
-      cls: "np-btn np-btn-primary mod-cta",
-      text: tr("backBtn"),
-    });
-    bottomBack.addEventListener("click", () => {
-      this.viewMode = "main";
-      this.render();
-    });
   }
 
-  private renderRollsTab(root: HTMLElement, data: PomoGameData): void {
+  private renderRollsSubtab(root: HTMLElement, data: PomoGameData): void {
     const stats = computeRollStats(data.state.rollHistory);
     const statsStrip = root.createDiv({ cls: "np-stats-strip" });
 
@@ -750,7 +779,7 @@ export class PomoGameModal extends Modal {
     }
   }
 
-  private renderFocusTab(root: HTMLElement, data: PomoGameData): void {
+  private renderFocusSubtab(root: HTMLElement, data: PomoGameData): void {
     const todayMs = getLogicalTodayStartMs(Date.now(), this.host.getDayCutoffHour());
     let todayMins = 0;
     let todayCoins = 0;
@@ -805,10 +834,69 @@ export class PomoGameModal extends Modal {
           taskWrap.createSpan({ cls: "np-mainline-badge", text: "[#A] 1.5×" });
         }
         const label = rec.label || tr("untitledFocus");
-        taskWrap.createSpan({ text: label.length > 20 ? `${label.slice(0, 19)}…` : label });
+        taskWrap.createSpan({ text: label.length > 24 ? `${label.slice(0, 23)}…` : label });
 
         row.createEl("td", { text: `${rec.minutes}m` });
         row.createEl("td", { text: `+${rec.coins}`, cls: "np-pos" });
+      }
+    }
+  }
+
+  private renderLadderTab(root: HTMLElement, data: PomoGameData): void {
+    const useZh = isZhLocale();
+    const current = resolveRank(data.state.coins, data.settings.rankTheme);
+    const ladder = getRankLadder(data.settings.rankTheme);
+
+    // Group 36 steps into 8 tiers
+    const tiers = new Map<number, RankStep[]>();
+    for (const step of ladder) {
+      const arr = tiers.get(step.tierIndex) ?? [];
+      arr.push(step);
+      tiers.set(step.tierIndex, arr);
+    }
+
+    const grid = root.createDiv({ cls: "np-tier-grid" });
+    for (const [tierIdx, steps] of tiers.entries()) {
+      const first = steps[0];
+      const last = steps[steps.length - 1];
+      const isCurrentTier = current.tierIndex === tierIdx;
+      const isDoneTier = current.tierIndex > tierIdx;
+
+      const card = grid.createDiv({
+        cls: `np-tier-card ${isCurrentTier ? "is-current-tier" : ""} ${isDoneTier ? "is-done-tier" : ""}`,
+      });
+      card.style.setProperty("--np-card-tier", first.color);
+
+      const top = card.createDiv({ cls: "np-tier-card-top" });
+      const titleWrap = top.createDiv({ cls: "np-tier-card-title" });
+      titleWrap.appendChild(createRankCrestSvg(tierIdx, first.color, 16));
+      titleWrap.createSpan({ text: useZh ? first.zhTierName : first.tierName });
+
+      const rangeLabel = last.nextCoins !== null
+        ? `${first.minCoins} → ${last.nextCoins}`
+        : `${first.minCoins}+`;
+      top.createSpan({ cls: "np-tier-range", text: rangeLabel });
+
+      if (first.isMaxRank) {
+        const badge = card.createDiv({
+          cls: `np-tier-prestige-badge ${isCurrentTier ? "is-active" : ""}`,
+        });
+        badge.appendChild(createCrownSvg(12));
+        badge.createSpan({
+          text: isCurrentTier ? tr("prestigeReadyTag") : `8,500+ ${tr("coinsUnit")}`,
+        });
+      } else {
+        const pipsRow = card.createDiv({ cls: "np-tier-pips" });
+        for (const st of steps) {
+          const isCurStar = isCurrentTier && st.star === current.star;
+          const isDoneStar = isDoneTier || (isCurrentTier && st.star < current.star);
+          const pip = pipsRow.createSpan({
+            cls: `np-star-pip ${isCurStar ? "is-current" : isDoneStar ? "is-done" : "is-locked"}`,
+            text: st.romanStar,
+          });
+          const tipRange = st.nextCoins !== null ? `${st.minCoins} → ${st.nextCoins}` : `${st.minCoins}+`;
+          pip.setAttribute("title", `${useZh ? st.zhTierName : st.tierName} ${st.romanStar}: ${tipRange} ${tr("coinsUnit")}`);
+        }
       }
     }
   }
