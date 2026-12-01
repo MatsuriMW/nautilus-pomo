@@ -199,9 +199,11 @@ export class PomoGameModal extends Modal {
     attachLucide(pinBtn, "pin", "np-lucide-sm");
     pinBtn.setAttribute("title", tr("pinFloatingTooltip"));
     pinBtn.setAttribute("aria-label", tr("pinFloatingTooltip"));
-    pinBtn.addEventListener("click", async () => {
-      await this.host.toggleFloatingWidget();
-      this.render();
+    pinBtn.addEventListener("click", () => {
+      void (async () => {
+        await this.host.toggleFloatingWidget();
+        this.render();
+      })();
     });
 
     if (this.topTab === "console") {
@@ -297,10 +299,12 @@ export class PomoGameModal extends Modal {
       const syncBtn = controls.createEl("button", { cls: "np-dial-icon-btn" });
       attachLucide(syncBtn, "refresh-cw", "np-lucide-xs");
       syncBtn.setAttribute("title", tr("syncNow"));
-      syncBtn.addEventListener("click", async () => {
-        await this.host.syncSpiralNow(true);
-        await this.loadSpiralCandidates();
-        this.render();
+      syncBtn.addEventListener("click", () => {
+        void (async () => {
+          await this.host.syncSpiralNow(true);
+          await this.loadSpiralCandidates();
+          this.render();
+        })();
       });
     } else {
       const resetBtn = controls.createEl("button", { cls: "np-dial-icon-btn" });
@@ -343,11 +347,13 @@ export class PomoGameModal extends Modal {
           cls: "np-btn np-btn-ghost",
           text: tr("spiralTaskStartBtn"),
         });
-        startTaskBtn.addEventListener("click", async () => {
-          const idx = Number(selectEl.value);
-          const chosen = idx >= 0 ? this.spiralCandidates[idx] ?? null : null;
-          await this.host.startSpiralWithCandidate(chosen);
-          window.setTimeout(() => this.render(), 80);
+        startTaskBtn.addEventListener("click", () => {
+          void (async () => {
+            const idx = Number(selectEl.value);
+            const chosen = idx >= 0 ? this.spiralCandidates[idx] ?? null : null;
+            await this.host.startSpiralWithCandidate(chosen);
+            window.setTimeout(() => this.render(), 80);
+          })();
         });
       }
     } else {
@@ -378,12 +384,14 @@ export class PomoGameModal extends Modal {
       breakInput.max = "120";
       bWrap.createSpan({ text: "m", cls: "np-mini-dur-unit" });
 
-      const commitDurations = async () => {
-        const w = Math.min(240, Math.max(1, Math.round(Number(workInput.value) || data.settings.workMinutes)));
-        const b = Math.min(120, Math.max(1, Math.round(Number(breakInput.value) || data.settings.breakMinutes)));
-        workInput.value = String(w);
-        breakInput.value = String(b);
-        await this.host.updateDurations(w, b);
+      const commitDurations = () => {
+        void (async () => {
+          const w = Math.min(240, Math.max(1, Math.round(Number(workInput.value) || data.settings.workMinutes)));
+          const b = Math.min(120, Math.max(1, Math.round(Number(breakInput.value) || data.settings.breakMinutes)));
+          workInput.value = String(w);
+          breakInput.value = String(b);
+          await this.host.updateDurations(w, b);
+        })();
       };
       workInput.addEventListener("change", commitDurations);
       breakInput.addEventListener("change", commitDurations);
@@ -395,11 +403,11 @@ export class PomoGameModal extends Modal {
         value: data.state.currentTaskLabel,
       });
       taskInput.maxLength = 120;
-      const saveTask = async () => {
+      const saveTask = () => {
         const next = taskInput.value.trim();
         if (next !== data.state.currentTaskLabel) {
           data.state.currentTaskLabel = next;
-          await this.host.saveAndRefresh();
+          void this.host.saveAndRefresh();
         }
       };
       taskInput.addEventListener("change", saveTask);
@@ -463,15 +471,17 @@ export class PomoGameModal extends Modal {
       const prestigeBtn = telFoot.createEl("button", { cls: "np-btn np-btn-prestige" });
       prestigeBtn.appendChild(createCrownSvg(12));
       prestigeBtn.createSpan({ text: tr("prestigeBtn").replace(/\s*👑$/, "") });
-      prestigeBtn.addEventListener("click", async () => {
-        const res = prestigeForCrown(data);
-        if (res.ok) {
-          this.lastRollEffect = null;
-          playPrestigeSound(this.host.getSoundOptions());
-          this.lastBanner = { ok: true, text: tr("prestigedNotice", { crowns: data.state.crowns }) };
-          await this.host.saveAndRefresh();
-          this.render();
-        }
+      prestigeBtn.addEventListener("click", () => {
+        void (async () => {
+          const res = prestigeForCrown(data);
+          if (res.ok) {
+            this.lastRollEffect = null;
+            playPrestigeSound(this.host.getSoundOptions());
+            this.lastBanner = { ok: true, text: tr("prestigedNotice", { crowns: data.state.crowns }) };
+            await this.host.saveAndRefresh();
+            this.render();
+          }
+        })();
       });
     } else {
       const ladder = getRankLadder(data.settings.rankTheme);
@@ -836,9 +846,11 @@ export class PomoGameModal extends Modal {
         const row = tbody.createEl("tr");
         if (canJump && rec.source !== "standalone") {
           row.addClass("np-focus-row-link");
-          row.addEventListener("click", async () => {
-            await this.host.openSpiralTodayJournal();
-            this.close();
+          row.addEventListener("click", () => {
+            void (async () => {
+              await this.host.openSpiralTodayJournal();
+              this.close();
+            })();
           });
         }
 

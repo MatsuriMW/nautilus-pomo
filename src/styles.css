@@ -1118,6 +1118,10 @@
   fill: var(--color-red);
 }
 
+.np-trend-hit {
+  cursor: pointer;
+}
+
 .np-chart-tooltip {
   position: absolute;
   transform: translate(-50%, -100%);

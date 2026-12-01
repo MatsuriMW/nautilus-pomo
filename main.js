@@ -1,4 +1,4 @@
-/* Nautilus Pomo 0.2.1 — built from src/ by `npm run build` */
+/* Nautilus Pomo 0.2.2 — built from src/ by `npm run build` */
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -1082,7 +1082,7 @@ function formatCountdown(remainingMs) {
 var import_obsidian2 = require("obsidian");
 function isZhLocale() {
   try {
-    const lang = (window?.localStorage?.getItem("language") || "").toLowerCase();
+    const lang = (typeof import_obsidian2.getLanguage === "function" ? (0, import_obsidian2.getLanguage)() : "").toLowerCase();
     if (lang.startsWith("zh")) return true;
     if (lang.startsWith("en")) return false;
   } catch {
@@ -2359,7 +2359,7 @@ function renderLeverageTrendSvg(container, historyNewestFirst) {
       hit.setAttribute("cy", pt.y.toFixed(1));
       hit.setAttribute("r", "8");
       hit.setAttribute("fill", "transparent");
-      hit.style.cursor = "pointer";
+      hit.setAttribute("class", "np-trend-hit");
       const showTip = () => {
         const sign = pt.rec.appliedDelta >= 0 ? "+" : "";
         const multSign = pt.rec.multiplier > 0 ? "+" : "";
@@ -2370,8 +2370,10 @@ function renderLeverageTrendSvg(container, historyNewestFirst) {
         tooltip.toggleClass("is-neg", pt.rec.appliedDelta < 0);
         const pctX = Math.min(82, Math.max(18, pt.x / W * 100));
         const pctY = Math.max(8, pt.y / H * 100 - 18);
-        tooltip.style.left = `${pctX.toFixed(1)}%`;
-        tooltip.style.top = `${pctY.toFixed(1)}%`;
+        tooltip.setCssStyles({
+          left: `${pctX.toFixed(1)}%`,
+          top: `${pctY.toFixed(1)}%`
+        });
         tooltip.show();
       };
       hit.addEventListener("mouseenter", showTip);
@@ -2525,9 +2527,11 @@ var PomoGameModal = class extends import_obsidian4.Modal {
     attachLucide(pinBtn, "pin", "np-lucide-sm");
     pinBtn.setAttribute("title", tr("pinFloatingTooltip"));
     pinBtn.setAttribute("aria-label", tr("pinFloatingTooltip"));
-    pinBtn.addEventListener("click", async () => {
-      await this.host.toggleFloatingWidget();
-      this.render();
+    pinBtn.addEventListener("click", () => {
+      void (async () => {
+        await this.host.toggleFloatingWidget();
+        this.render();
+      })();
     });
     if (this.topTab === "console") {
       this.renderConsoleTab(contentEl, data);
@@ -2604,10 +2608,12 @@ var PomoGameModal = class extends import_obsidian4.Modal {
       const syncBtn = controls.createEl("button", { cls: "np-dial-icon-btn" });
       attachLucide(syncBtn, "refresh-cw", "np-lucide-xs");
       syncBtn.setAttribute("title", tr("syncNow"));
-      syncBtn.addEventListener("click", async () => {
-        await this.host.syncSpiralNow(true);
-        await this.loadSpiralCandidates();
-        this.render();
+      syncBtn.addEventListener("click", () => {
+        void (async () => {
+          await this.host.syncSpiralNow(true);
+          await this.loadSpiralCandidates();
+          this.render();
+        })();
       });
     } else {
       const resetBtn = controls.createEl("button", { cls: "np-dial-icon-btn" });
@@ -2646,11 +2652,13 @@ var PomoGameModal = class extends import_obsidian4.Modal {
           cls: "np-btn np-btn-ghost",
           text: tr("spiralTaskStartBtn")
         });
-        startTaskBtn.addEventListener("click", async () => {
-          const idx = Number(selectEl.value);
-          const chosen = idx >= 0 ? this.spiralCandidates[idx] ?? null : null;
-          await this.host.startSpiralWithCandidate(chosen);
-          window.setTimeout(() => this.render(), 80);
+        startTaskBtn.addEventListener("click", () => {
+          void (async () => {
+            const idx = Number(selectEl.value);
+            const chosen = idx >= 0 ? this.spiralCandidates[idx] ?? null : null;
+            await this.host.startSpiralWithCandidate(chosen);
+            window.setTimeout(() => this.render(), 80);
+          })();
         });
       }
     } else {
@@ -2678,12 +2686,14 @@ var PomoGameModal = class extends import_obsidian4.Modal {
       breakInput.min = "1";
       breakInput.max = "120";
       bWrap.createSpan({ text: "m", cls: "np-mini-dur-unit" });
-      const commitDurations = async () => {
-        const w = Math.min(240, Math.max(1, Math.round(Number(workInput.value) || data.settings.workMinutes)));
-        const b = Math.min(120, Math.max(1, Math.round(Number(breakInput.value) || data.settings.breakMinutes)));
-        workInput.value = String(w);
-        breakInput.value = String(b);
-        await this.host.updateDurations(w, b);
+      const commitDurations = () => {
+        void (async () => {
+          const w = Math.min(240, Math.max(1, Math.round(Number(workInput.value) || data.settings.workMinutes)));
+          const b = Math.min(120, Math.max(1, Math.round(Number(breakInput.value) || data.settings.breakMinutes)));
+          workInput.value = String(w);
+          breakInput.value = String(b);
+          await this.host.updateDurations(w, b);
+        })();
       };
       workInput.addEventListener("change", commitDurations);
       breakInput.addEventListener("change", commitDurations);
@@ -2694,11 +2704,11 @@ var PomoGameModal = class extends import_obsidian4.Modal {
         value: data.state.currentTaskLabel
       });
       taskInput.maxLength = 120;
-      const saveTask = async () => {
+      const saveTask = () => {
         const next = taskInput.value.trim();
         if (next !== data.state.currentTaskLabel) {
           data.state.currentTaskLabel = next;
-          await this.host.saveAndRefresh();
+          void this.host.saveAndRefresh();
         }
       };
       taskInput.addEventListener("change", saveTask);
@@ -2746,15 +2756,17 @@ var PomoGameModal = class extends import_obsidian4.Modal {
       const prestigeBtn = telFoot.createEl("button", { cls: "np-btn np-btn-prestige" });
       prestigeBtn.appendChild(createCrownSvg(12));
       prestigeBtn.createSpan({ text: tr("prestigeBtn").replace(/\s*👑$/, "") });
-      prestigeBtn.addEventListener("click", async () => {
-        const res = prestigeForCrown(data);
-        if (res.ok) {
-          this.lastRollEffect = null;
-          playPrestigeSound(this.host.getSoundOptions());
-          this.lastBanner = { ok: true, text: tr("prestigedNotice", { crowns: data.state.crowns }) };
-          await this.host.saveAndRefresh();
-          this.render();
-        }
+      prestigeBtn.addEventListener("click", () => {
+        void (async () => {
+          const res = prestigeForCrown(data);
+          if (res.ok) {
+            this.lastRollEffect = null;
+            playPrestigeSound(this.host.getSoundOptions());
+            this.lastBanner = { ok: true, text: tr("prestigedNotice", { crowns: data.state.crowns }) };
+            await this.host.saveAndRefresh();
+            this.render();
+          }
+        })();
       });
     } else {
       const ladder = getRankLadder(data.settings.rankTheme);
@@ -3069,9 +3081,11 @@ var PomoGameModal = class extends import_obsidian4.Modal {
         const row = tbody.createEl("tr");
         if (canJump && rec.source !== "standalone") {
           row.addClass("np-focus-row-link");
-          row.addEventListener("click", async () => {
-            await this.host.openSpiralTodayJournal();
-            this.close();
+          row.addEventListener("click", () => {
+            void (async () => {
+              await this.host.openSpiralTodayJournal();
+              this.close();
+            })();
           });
         }
         row.createEl("td", { text: formatShortDate(rec.ts), cls: "np-mono" });
@@ -3346,7 +3360,7 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
     });
     this.addRibbonIcon("dices", tr("pluginName"), () => this.openGameModal());
     this.addCommand({
-      id: "open-nautilus-pomo",
+      id: "open-console",
       name: tr("cmdOpenModal"),
       callback: () => this.openGameModal()
     });
@@ -3743,7 +3757,6 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
       const dailyBonus = !needBaseline && delta.ticketsDelta > 0 ? claimDailyFirstTicketBonus(this.dataModel, getLogicalDayKey(Date.now(), dayCutoffHour)) : 0;
       const syncedTicketsWithDaily = delta.ticketsDelta + dailyBonus;
       const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
-      const soundOpts = this.getSoundOptions();
       if (opts.fromPomodoroCompletion) {
         const delayMs = api.isPomodoroModalOpen?.() ? 900 : 350;
         window.setTimeout(() => {
@@ -4114,7 +4127,7 @@ var NautilusPomoSettingTab = class extends import_obsidian5.PluginSettingTab {
       })
     );
     new import_obsidian5.Setting(containerEl).setName(tr("settingSoundVolume")).setDesc(tr("settingSoundVolumeDesc")).addSlider(
-      (sl) => sl.setLimits(0, 100, 5).setValue(data.settings.soundVolume).setDynamicTooltip().onChange(async (val) => {
+      (sl) => sl.setLimits(0, 100, 5).setValue(data.settings.soundVolume).onChange(async (val) => {
         data.settings.soundVolume = val;
         await this.plugin.saveAndRefresh();
       })

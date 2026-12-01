@@ -153,7 +153,7 @@ export function renderLeverageTrendSvg(container: HTMLElement, historyNewestFirs
       hit.setAttribute("cy", pt.y.toFixed(1));
       hit.setAttribute("r", "8");
       hit.setAttribute("fill", "transparent");
-      hit.style.cursor = "pointer";
+      hit.setAttribute("class", "np-trend-hit");
 
       const showTip = () => {
         const sign = pt.rec.appliedDelta >= 0 ? "+" : "";
@@ -165,8 +165,10 @@ export function renderLeverageTrendSvg(container: HTMLElement, historyNewestFirs
         tooltip.toggleClass("is-neg", pt.rec.appliedDelta < 0);
         const pctX = Math.min(82, Math.max(18, (pt.x / W) * 100));
         const pctY = Math.max(8, (pt.y / H) * 100 - 18);
-        tooltip.style.left = `${pctX.toFixed(1)}%`;
-        tooltip.style.top = `${pctY.toFixed(1)}%`;
+        tooltip.setCssStyles({
+          left: `${pctX.toFixed(1)}%`,
+          top: `${pctY.toFixed(1)}%`,
+        });
         tooltip.show();
       };
 

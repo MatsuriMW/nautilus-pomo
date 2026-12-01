@@ -61,7 +61,7 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
   private isFreshInstall = false;
 
   async onload(): Promise<void> {
-    const rawData = await this.loadData();
+    const rawData: unknown = await this.loadData();
     this.isFreshInstall = rawData == null;
     this.dataModel = normalizeData(rawData);
     this.timer.updateDurations(this.dataModel.settings.workMinutes, this.dataModel.settings.breakMinutes);
@@ -78,7 +78,7 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
     this.addRibbonIcon("dices", tr("pluginName"), () => this.openGameModal());
 
     this.addCommand({
-      id: "open-nautilus-pomo",
+      id: "open-console",
       name: tr("cmdOpenModal"),
       callback: () => this.openGameModal(),
     });
@@ -526,7 +526,6 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       const syncedTicketsWithDaily = delta.ticketsDelta + dailyBonus;
 
       const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
-      const soundOpts = this.getSoundOptions();
 
       if (opts.fromPomodoroCompletion) {
         // Avoid competing with Spiral's DONE chime & PomodoroDoneModal; play coin/rank cue softly after 900ms
@@ -1003,7 +1002,6 @@ class NautilusPomoSettingTab extends PluginSettingTab {
         sl
           .setLimits(0, 100, 5)
           .setValue(data.settings.soundVolume)
-          .setDynamicTooltip()
           .onChange(async (val) => {
             data.settings.soundVolume = val;
             await this.plugin.saveAndRefresh();

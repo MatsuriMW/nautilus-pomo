@@ -1,12 +1,12 @@
-import { moment } from "obsidian";
+import { getLanguage, moment } from "obsidian";
 
 export function isZhLocale(): boolean {
   try {
-    const lang = (window?.localStorage?.getItem("language") || "").toLowerCase();
+    const lang = (typeof getLanguage === "function" ? getLanguage() : "").toLowerCase();
     if (lang.startsWith("zh")) return true;
     if (lang.startsWith("en")) return false;
   } catch {
-    // ignore storage errors in non-browser contexts
+    // ignore locale lookup errors in non-Obsidian contexts
   }
   const mLocale = typeof moment?.locale === "function" ? moment.locale().toLowerCase() : "";
   return mLocale.startsWith("zh");
