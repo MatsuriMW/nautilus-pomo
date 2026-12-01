@@ -6,6 +6,7 @@ import {
   canRollDice,
   computeRollStats,
   getMaxBet,
+  getTicketUnitMinutes,
   prestigeForCrown,
   rollDice,
 } from "../engine/game.ts";
@@ -495,11 +496,23 @@ export class PomoGameModal extends Modal {
     attachLucide(arenaTitle, "dices", "np-lucide-sm");
     arenaTitle.createSpan({ text: tr("diceArenaTitle") });
 
+    const ticketUnit = getTicketUnitMinutes(data.settings.workMinutes);
+    const ticketProg = Math.max(0, data.state.ticketProgressMinutes || 0);
+    const ticketRemain = Math.max(1, ticketUnit - ticketProg);
+
     const arenaMeta = arenaHead.createDiv({ cls: "np-arena-meta" });
     if (data.settings.gameMode === "balanced") {
+      if (ticketProg > 0) {
+        const progPill = arenaMeta.createSpan({
+          cls: "np-ticket-progress",
+          text: `${ticketProg}/${ticketUnit}m`,
+        });
+        progPill.setAttribute("title", tr("ticketProgressTooltip", { remain: ticketRemain }));
+      }
       const ticketBadge = arenaMeta.createSpan({
         cls: `np-ticket-badge ${data.state.tickets > 0 ? "has-tickets" : ""}`,
       });
+      ticketBadge.setAttribute("title", tr("ticketTooltip", { unit: ticketUnit }));
       attachLucide(ticketBadge, "ticket", "np-lucide-xs");
       ticketBadge.createSpan({ text: tr("ticketsLeft", { n: data.state.tickets }) });
     }
@@ -528,7 +541,9 @@ export class PomoGameModal extends Modal {
       statusLine.setText(this.lastBanner.text);
     } else {
       statusLine.setText(
-        data.settings.gameMode === "balanced" ? tr("diceSubtitleBalanced") : tr("diceSubtitleClassic"),
+        data.settings.gameMode === "balanced"
+          ? tr("diceSubtitleBalanced", { unit: ticketUnit })
+          : tr("diceSubtitleClassic"),
       );
     }
 
@@ -597,14 +612,14 @@ export class PomoGameModal extends Modal {
     } else if (!check.ok) {
       arena.createDiv({
         cls: "np-dice-hint",
-        text: check.reason === "no_coins" ? tr("noCoinsHint") : tr("noTicketsHint"),
+        text: check.reason === "no_coins" ? tr("noCoinsHint") : tr("noTicketsHint", { remain: ticketRemain }),
       });
     }
 
     if (maxBet > 0 && !check.ok) {
       arena.createDiv({
         cls: "np-dice-hint",
-        text: tr("noTicketsHint"),
+        text: tr("noTicketsHint", { remain: ticketRemain }),
       });
     }
 

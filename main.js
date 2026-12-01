@@ -29,6 +29,310 @@ var import_obsidian5 = require("obsidian");
 // src/bridge/daily-note.ts
 var import_obsidian = require("obsidian");
 
+// src/engine/ranks.ts
+var ROMAN_STARS = ["", "I", "II", "III", "IV", "V"];
+var LADDER_THRESHOLDS = [
+  { stars: 5, thresholds: [0, 100, 200, 300, 400] },
+  { stars: 5, thresholds: [500, 650, 800, 950, 1100] },
+  { stars: 5, thresholds: [1250, 1450, 1650, 1850, 2050] },
+  { stars: 5, thresholds: [2250, 2500, 2750, 3e3, 3250] },
+  { stars: 5, thresholds: [3500, 3800, 4100, 4400, 4700] },
+  { stars: 5, thresholds: [5e3, 5350, 5700, 6050, 6400] },
+  { stars: 5, thresholds: [6750, 7100, 7450, 7800, 8150] },
+  { stars: 1, thresholds: [8500] }
+];
+var TIER_COLORS = [
+  "#64748b",
+  // Tier 0: slate
+  "#b47b44",
+  // Tier 1: bronze
+  "#2f9e6f",
+  // Tier 2: emerald
+  "#3b82f6",
+  // Tier 3: cobalt
+  "#8b5cf6",
+  // Tier 4: violet
+  "#d97706",
+  // Tier 5: amber
+  "#e11d48",
+  // Tier 6: crimson
+  "#ca8a04"
+  // Tier 7: gold
+];
+var THEME_LABELS = {
+  classic: [
+    { name: "Herald", zhName: "先锋", icon: "⚔️" },
+    { name: "Guardian", zhName: "卫士", icon: "🛡️" },
+    { name: "Crusader", zhName: "中军", icon: "🗡️" },
+    { name: "Archon", zhName: "统帅", icon: "🎖️" },
+    { name: "Legend", zhName: "传奇", icon: "💠" },
+    { name: "Ancient", zhName: "万古流芳", icon: "🔮" },
+    { name: "Divine", zhName: "超凡入圣", icon: "🌟" },
+    { name: "Immortal", zhName: "冠绝一世", icon: "👑" }
+  ],
+  minimalist: [
+    { name: "Spark", zhName: "微光", icon: "✨" },
+    { name: "Ember", zhName: "余烬", icon: "🔸" },
+    { name: "Flame", zhName: "炽焰", icon: "🔥" },
+    { name: "Pulse", zhName: "脉动", icon: "💫" },
+    { name: "Flow", zhName: "心流", icon: "🌊" },
+    { name: "Forge", zhName: "千锤", icon: "⚒️" },
+    { name: "Beacon", zhName: "灯塔", icon: "🗼" },
+    { name: "Zenith", zhName: "极境", icon: "👑" }
+  ]
+};
+function getRankLadder(theme = "classic") {
+  const labels = THEME_LABELS[theme] ?? THEME_LABELS.classic;
+  const steps = [];
+  for (let tierIdx = 0; tierIdx < LADDER_THRESHOLDS.length; tierIdx++) {
+    const spec = LADDER_THRESHOLDS[tierIdx];
+    const label = labels[tierIdx];
+    const color = TIER_COLORS[tierIdx] ?? TIER_COLORS[0];
+    for (let s = 0; s < spec.thresholds.length; s++) {
+      const star = s + 1;
+      steps.push({
+        tierIndex: tierIdx,
+        tierName: label.name,
+        zhTierName: label.zhName,
+        icon: label.icon,
+        color,
+        star,
+        romanStar: spec.stars === 1 ? "" : ROMAN_STARS[star],
+        minCoins: spec.thresholds[s],
+        nextCoins: null,
+        isMaxRank: tierIdx === LADDER_THRESHOLDS.length - 1
+      });
+    }
+  }
+  for (let i = 0; i < steps.length - 1; i++) {
+    steps[i].nextCoins = steps[i + 1].minCoins;
+  }
+  return steps;
+}
+function resolveRank(coins, theme = "classic") {
+  const safeCoins = Math.max(0, Math.floor(Number.isFinite(coins) ? coins : 0));
+  const ladder = getRankLadder(theme);
+  let current = ladder[0];
+  for (const step of ladder) {
+    if (safeCoins >= step.minCoins) {
+      current = step;
+    } else {
+      break;
+    }
+  }
+  const nextCoins = current.nextCoins;
+  const stepCoins = nextCoins !== null ? nextCoins - current.minCoins : 0;
+  const progressCoins = nextCoins !== null ? safeCoins - current.minCoins : 0;
+  const starsCount = current.isMaxRank ? 1 : current.star;
+  return {
+    ...current,
+    starsCount,
+    progressCoins,
+    stepCoins
+  };
+}
+function formatRankLabel(rank, useZh = false) {
+  const base = useZh ? rank.zhTierName : rank.tierName;
+  return rank.romanStar ? `${base} ${rank.romanStar}` : base;
+}
+
+// src/engine/game.ts
+var MAX_ROLL_HISTORY = 100;
+var MAX_FOCUS_HISTORY = 100;
+var DEFAULT_TICKET_UNIT_MINUTES = 25;
+var DICE_MULTIPLIERS = Object.freeze({
+  1: -4,
+  2: -2,
+  3: -1,
+  4: -0.5,
+  5: 0.5,
+  6: 1,
+  7: 2,
+  8: 4
+});
+function getTicketUnitMinutes(workMinutes) {
+  const safe = Math.round(Number(workMinutes) || DEFAULT_TICKET_UNIT_MINUTES);
+  return Math.min(DEFAULT_TICKET_UNIT_MINUTES, Math.max(1, safe));
+}
+function claimDailyFirstTicketBonus(data, dayKey) {
+  const key = String(dayKey || "").trim();
+  if (!key || data.state.lastDailyTicketDay === key) {
+    return 0;
+  }
+  data.state.lastDailyTicketDay = key;
+  data.state.tickets += 1;
+  return 1;
+}
+function applyFocusTicketProgress(data, opts) {
+  const unitMinutes = getTicketUnitMinutes(data.settings.workMinutes);
+  const mins = Math.max(0, Math.floor(Number.isFinite(opts.minutes) ? opts.minutes : 0));
+  const credited = opts.completedSession ? Math.max(unitMinutes, mins) : mins;
+  let bucket = Math.max(0, Math.floor(data.state.ticketProgressMinutes || 0)) + credited;
+  const baseTickets = Math.floor(bucket / unitMinutes);
+  bucket %= unitMinutes;
+  data.state.ticketProgressMinutes = bucket;
+  data.state.spiralSync.ticketBucketMinutes = bucket;
+  data.state.tickets += baseTickets;
+  const dailyBonusTickets = baseTickets > 0 ? claimDailyFirstTicketBonus(data, opts.dayKey) : 0;
+  return {
+    earnedTickets: baseTickets + dailyBonusTickets,
+    baseTickets,
+    dailyBonusTickets,
+    progressMinutes: bucket,
+    unitMinutes
+  };
+}
+function getMaxBet(coins, gameMode) {
+  const safeCoins = Math.max(0, Math.floor(coins));
+  if (safeCoins <= 0) return 0;
+  if (gameMode === "classic") return safeCoins;
+  return Math.min(safeCoins, Math.max(1, Math.floor(safeCoins * 0.25)));
+}
+function canRollDice(data) {
+  if (data.state.coins <= 0) return { ok: false, reason: "no_coins" };
+  if (data.settings.gameMode === "balanced" && data.state.tickets < 1) {
+    return { ok: false, reason: "no_tickets" };
+  }
+  return { ok: true };
+}
+function recordFocusSession(data, input) {
+  const mins = Math.max(0, Math.floor(Number.isFinite(input.minutes) ? input.minutes : 0));
+  if (mins <= 0) return null;
+  const coins = input.coinsOverride != null ? Math.max(0, Math.floor(input.coinsOverride)) : mins;
+  const rec = {
+    ts: input.ts ?? Date.now(),
+    minutes: mins,
+    coins,
+    label: (input.label ?? data.state.currentTaskLabel ?? "").trim(),
+    completed: input.completedSession,
+    source: input.source ?? data.settings.dataSource,
+    ...input.isMainline ? { isMainline: true } : {},
+    ...input.bonusCoins && input.bonusCoins > 0 ? { bonusCoins: Math.floor(input.bonusCoins) } : {}
+  };
+  data.state.focusHistory = [rec, ...data.state.focusHistory].slice(0, MAX_FOCUS_HISTORY);
+  return rec;
+}
+function awardFocus(data, input) {
+  const mins = Math.max(0, Math.floor(Number.isFinite(input.minutes) ? input.minutes : 0));
+  data.state.coins += mins;
+  data.state.totalFocusCoins += mins;
+  data.state.totalFocusMinutes += mins;
+  if (input.completedSession) {
+    data.state.completedSessions += 1;
+  }
+  if (input.ticketsOverride != null) {
+    const extra = Math.max(0, Math.floor(input.ticketsOverride));
+    if (extra > 0) {
+      data.state.tickets += extra;
+    }
+  } else {
+    applyFocusTicketProgress(data, {
+      minutes: mins,
+      completedSession: input.completedSession,
+      dayKey: input.dayKey
+    });
+  }
+  recordFocusSession(data, input);
+  return mins;
+}
+function rollDice(data, betInput, opts = {}) {
+  const check = canRollDice(data);
+  if (!check.ok) {
+    return { ok: false, error: check.reason };
+  }
+  const maxBet = getMaxBet(data.state.coins, data.settings.gameMode);
+  const bet = Math.floor(Number(betInput));
+  if (!Number.isFinite(bet) || bet < 1 || bet > maxBet) {
+    return { ok: false, error: "invalid_bet" };
+  }
+  const rng = opts.rng ?? Math.random;
+  const rawRoll = Math.floor(rng() * 8) + 1;
+  const roll = Math.min(8, Math.max(1, rawRoll));
+  const multiplier = DICE_MULTIPLIERS[roll];
+  const rawDelta = Math.sign(multiplier) * Math.max(1, Math.trunc(Math.abs(bet * multiplier)));
+  const coinsBefore = data.state.coins;
+  const coinsAfter = Math.max(0, coinsBefore + rawDelta);
+  const appliedDelta = coinsAfter - coinsBefore;
+  if (data.settings.gameMode === "balanced") {
+    data.state.tickets = Math.max(0, data.state.tickets - 1);
+  }
+  data.state.coins = coinsAfter;
+  data.state.totalDiceNet += appliedDelta;
+  const record = {
+    ts: opts.now ?? Date.now(),
+    roll,
+    multiplier,
+    bet,
+    rawDelta,
+    appliedDelta,
+    coinsAfter
+  };
+  data.state.rollHistory = [record, ...data.state.rollHistory].slice(0, MAX_ROLL_HISTORY);
+  return { ok: true, record };
+}
+function computeRollStats(historyNewestFirst) {
+  const totalRolls = historyNewestFirst.length;
+  if (totalRolls === 0) {
+    return {
+      totalRolls: 0,
+      winCount: 0,
+      winRatePct: 0,
+      biggestWin: 0,
+      biggestLoss: 0,
+      currentStreak: { type: "none", count: 0 },
+      bestWinStreak: 0
+    };
+  }
+  let winCount = 0;
+  let biggestWin = 0;
+  let biggestLoss = 0;
+  for (const r of historyNewestFirst) {
+    if (r.multiplier > 0) winCount += 1;
+    if (r.appliedDelta > biggestWin) biggestWin = r.appliedDelta;
+    if (r.appliedDelta < biggestLoss) biggestLoss = r.appliedDelta;
+  }
+  const firstIsWin = historyNewestFirst[0].multiplier > 0;
+  let streakCount = 0;
+  for (const r of historyNewestFirst) {
+    if (r.multiplier > 0 === firstIsWin) {
+      streakCount += 1;
+    } else {
+      break;
+    }
+  }
+  let bestWinStreak = 0;
+  let run = 0;
+  for (let i = historyNewestFirst.length - 1; i >= 0; i--) {
+    if (historyNewestFirst[i].multiplier > 0) {
+      run += 1;
+      if (run > bestWinStreak) bestWinStreak = run;
+    } else {
+      run = 0;
+    }
+  }
+  return {
+    totalRolls,
+    winCount,
+    winRatePct: Math.round(winCount / totalRolls * 100),
+    biggestWin,
+    biggestLoss,
+    currentStreak: {
+      type: firstIsWin ? "win" : "loss",
+      count: streakCount
+    },
+    bestWinStreak
+  };
+}
+function prestigeForCrown(data) {
+  const rank = resolveRank(data.state.coins, data.settings.rankTheme);
+  if (!rank.isMaxRank) {
+    return { ok: false, error: "not_max_rank" };
+  }
+  data.state.coins = 0;
+  data.state.crowns += 1;
+  return { ok: true };
+}
+
 // src/bridge/nautilus-spiral.ts
 var MAINLINE_CLEAR_BONUS_COINS = 30;
 var MAINLINE_CLEAR_BONUS_TICKETS = 1;
@@ -235,6 +539,7 @@ function computeSpiralSyncDelta(input) {
   let ticketBucketMinutes = Math.max(0, Math.floor(input.syncState.ticketBucketMinutes || 0));
   const isFirstInit = !input.syncState.baselineInitialized && Boolean(input.initializeBaselineOnly);
   const bonusEnabled = Boolean(input.mainlineBonusEnabled);
+  const unit = getTicketUnitMinutes(input.workMinutes);
   let coinsDelta = 0;
   let bonusCoinsDelta = 0;
   let ticketsDelta = 0;
@@ -258,7 +563,12 @@ function computeSpiralSyncDelta(input) {
           coinsDelta += totalCoins;
           bonusCoinsDelta += bonus;
           focusMinutesDelta += mins;
-          ticketsDelta += 1;
+          ticketBucketMinutes += Math.max(unit, mins);
+          const earnedTickets = Math.floor(ticketBucketMinutes / unit);
+          if (earnedTickets > 0) {
+            ticketsDelta += earnedTickets;
+            ticketBucketMinutes %= unit;
+          }
           sessionsDelta += 1;
           focusItems.push({
             ts: entry.end,
@@ -288,6 +598,12 @@ function computeSpiralSyncDelta(input) {
           coinsDelta += totalCoins;
           bonusCoinsDelta += bonus;
           focusMinutesDelta += mins;
+          ticketBucketMinutes += mins;
+          const earnedTickets = Math.floor(ticketBucketMinutes / unit);
+          if (earnedTickets > 0) {
+            ticketsDelta += earnedTickets;
+            ticketBucketMinutes %= unit;
+          }
           focusItems.push({
             ts: entry.end,
             minutes: mins,
@@ -327,7 +643,7 @@ function computeSpiralSyncDelta(input) {
             const label = (entry.label || "").trim();
             const isMain = bonusEnabled && isMainlineTask(label, input.mainlineLabels);
             newDayPomoMins += mins;
-            ticketsDelta += 1;
+            ticketBucketMinutes += Math.max(unit, mins);
             sessionsDelta += 1;
             newPomoItems.push({
               ts: entry.end,
@@ -356,6 +672,7 @@ function computeSpiralSyncDelta(input) {
             const label = (entry.label || "").trim();
             const isMain = bonusEnabled && isMainlineTask(label, input.mainlineLabels);
             newDayPomoMins += elapsed;
+            ticketBucketMinutes += elapsed;
             newPomoItems.push({
               ts: entry.end,
               minutes: elapsed,
@@ -412,12 +729,11 @@ function computeSpiralSyncDelta(input) {
         const addedNonPomo = Math.max(0, nonPomoDayMinutes - prevNonPomo);
         if (addedNonPomo > 0) {
           ticketBucketMinutes += addedNonPomo;
-          const unit = Math.max(1, Math.round(input.workMinutes));
-          const earnedTickets = Math.floor(ticketBucketMinutes / unit);
-          if (earnedTickets > 0) {
-            ticketsDelta += earnedTickets;
-            ticketBucketMinutes %= unit;
-          }
+        }
+        const earnedTickets = Math.floor(ticketBucketMinutes / unit);
+        if (earnedTickets > 0) {
+          ticketsDelta += earnedTickets;
+          ticketBucketMinutes %= unit;
         }
       }
       void newDayPomoMins;
@@ -641,266 +957,22 @@ ${line}`);
   return true;
 }
 
-// src/engine/ranks.ts
-var ROMAN_STARS = ["", "I", "II", "III", "IV", "V"];
-var LADDER_THRESHOLDS = [
-  { stars: 5, thresholds: [0, 100, 200, 300, 400] },
-  { stars: 5, thresholds: [500, 650, 800, 950, 1100] },
-  { stars: 5, thresholds: [1250, 1450, 1650, 1850, 2050] },
-  { stars: 5, thresholds: [2250, 2500, 2750, 3e3, 3250] },
-  { stars: 5, thresholds: [3500, 3800, 4100, 4400, 4700] },
-  { stars: 5, thresholds: [5e3, 5350, 5700, 6050, 6400] },
-  { stars: 5, thresholds: [6750, 7100, 7450, 7800, 8150] },
-  { stars: 1, thresholds: [8500] }
-];
-var TIER_COLORS = [
-  "#64748b",
-  // Tier 0: slate
-  "#b47b44",
-  // Tier 1: bronze
-  "#2f9e6f",
-  // Tier 2: emerald
-  "#3b82f6",
-  // Tier 3: cobalt
-  "#8b5cf6",
-  // Tier 4: violet
-  "#d97706",
-  // Tier 5: amber
-  "#e11d48",
-  // Tier 6: crimson
-  "#ca8a04"
-  // Tier 7: gold
-];
-var THEME_LABELS = {
-  classic: [
-    { name: "Herald", zhName: "先锋", icon: "⚔️" },
-    { name: "Guardian", zhName: "卫士", icon: "🛡️" },
-    { name: "Crusader", zhName: "中军", icon: "🗡️" },
-    { name: "Archon", zhName: "统帅", icon: "🎖️" },
-    { name: "Legend", zhName: "传奇", icon: "💠" },
-    { name: "Ancient", zhName: "万古流芳", icon: "🔮" },
-    { name: "Divine", zhName: "超凡入圣", icon: "🌟" },
-    { name: "Immortal", zhName: "冠绝一世", icon: "👑" }
-  ],
-  minimalist: [
-    { name: "Spark", zhName: "微光", icon: "✨" },
-    { name: "Ember", zhName: "余烬", icon: "🔸" },
-    { name: "Flame", zhName: "炽焰", icon: "🔥" },
-    { name: "Pulse", zhName: "脉动", icon: "💫" },
-    { name: "Flow", zhName: "心流", icon: "🌊" },
-    { name: "Forge", zhName: "千锤", icon: "⚒️" },
-    { name: "Beacon", zhName: "灯塔", icon: "🗼" },
-    { name: "Zenith", zhName: "极境", icon: "👑" }
-  ]
-};
-function getRankLadder(theme = "classic") {
-  const labels = THEME_LABELS[theme] ?? THEME_LABELS.classic;
-  const steps = [];
-  for (let tierIdx = 0; tierIdx < LADDER_THRESHOLDS.length; tierIdx++) {
-    const spec = LADDER_THRESHOLDS[tierIdx];
-    const label = labels[tierIdx];
-    const color = TIER_COLORS[tierIdx] ?? TIER_COLORS[0];
-    for (let s = 0; s < spec.thresholds.length; s++) {
-      const star = s + 1;
-      steps.push({
-        tierIndex: tierIdx,
-        tierName: label.name,
-        zhTierName: label.zhName,
-        icon: label.icon,
-        color,
-        star,
-        romanStar: spec.stars === 1 ? "" : ROMAN_STARS[star],
-        minCoins: spec.thresholds[s],
-        nextCoins: null,
-        isMaxRank: tierIdx === LADDER_THRESHOLDS.length - 1
-      });
-    }
+// src/engine/day-boundary.ts
+function getLogicalTodayStartMs(nowMs, dayCutoffHour = 0) {
+  const cutoff = Math.max(0, Math.min(23, Math.floor(Number(dayCutoffHour) || 0)));
+  const d = new Date(nowMs);
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), cutoff, 0, 0, 0);
+  if (d.getHours() < cutoff) {
+    start.setDate(start.getDate() - 1);
   }
-  for (let i = 0; i < steps.length - 1; i++) {
-    steps[i].nextCoins = steps[i + 1].minCoins;
-  }
-  return steps;
+  return start.getTime();
 }
-function resolveRank(coins, theme = "classic") {
-  const safeCoins = Math.max(0, Math.floor(Number.isFinite(coins) ? coins : 0));
-  const ladder = getRankLadder(theme);
-  let current = ladder[0];
-  for (const step of ladder) {
-    if (safeCoins >= step.minCoins) {
-      current = step;
-    } else {
-      break;
-    }
-  }
-  const nextCoins = current.nextCoins;
-  const stepCoins = nextCoins !== null ? nextCoins - current.minCoins : 0;
-  const progressCoins = nextCoins !== null ? safeCoins - current.minCoins : 0;
-  const starsCount = current.isMaxRank ? 1 : current.star;
-  return {
-    ...current,
-    starsCount,
-    progressCoins,
-    stepCoins
-  };
-}
-function formatRankLabel(rank, useZh = false) {
-  const base = useZh ? rank.zhTierName : rank.tierName;
-  return rank.romanStar ? `${base} ${rank.romanStar}` : base;
-}
-
-// src/engine/game.ts
-var MAX_ROLL_HISTORY = 100;
-var MAX_FOCUS_HISTORY = 100;
-var DICE_MULTIPLIERS = Object.freeze({
-  1: -4,
-  2: -2,
-  3: -1,
-  4: -0.5,
-  5: 0.5,
-  6: 1,
-  7: 2,
-  8: 4
-});
-function getMaxBet(coins, gameMode) {
-  const safeCoins = Math.max(0, Math.floor(coins));
-  if (safeCoins <= 0) return 0;
-  if (gameMode === "classic") return safeCoins;
-  return Math.min(safeCoins, Math.max(1, Math.floor(safeCoins * 0.25)));
-}
-function canRollDice(data) {
-  if (data.state.coins <= 0) return { ok: false, reason: "no_coins" };
-  if (data.settings.gameMode === "balanced" && data.state.tickets < 1) {
-    return { ok: false, reason: "no_tickets" };
-  }
-  return { ok: true };
-}
-function recordFocusSession(data, input) {
-  const mins = Math.max(0, Math.floor(Number.isFinite(input.minutes) ? input.minutes : 0));
-  if (mins <= 0) return null;
-  const coins = input.coinsOverride != null ? Math.max(0, Math.floor(input.coinsOverride)) : mins;
-  const rec = {
-    ts: input.ts ?? Date.now(),
-    minutes: mins,
-    coins,
-    label: (input.label ?? data.state.currentTaskLabel ?? "").trim(),
-    completed: input.completedSession,
-    source: input.source ?? data.settings.dataSource,
-    ...input.isMainline ? { isMainline: true } : {},
-    ...input.bonusCoins && input.bonusCoins > 0 ? { bonusCoins: Math.floor(input.bonusCoins) } : {}
-  };
-  data.state.focusHistory = [rec, ...data.state.focusHistory].slice(0, MAX_FOCUS_HISTORY);
-  return rec;
-}
-function awardFocus(data, input) {
-  const mins = Math.max(0, Math.floor(Number.isFinite(input.minutes) ? input.minutes : 0));
-  data.state.coins += mins;
-  data.state.totalFocusCoins += mins;
-  data.state.totalFocusMinutes += mins;
-  if (input.completedSession) {
-    data.state.completedSessions += 1;
-    data.state.tickets += input.ticketsOverride ?? 1;
-  } else if (input.ticketsOverride && input.ticketsOverride > 0) {
-    data.state.tickets += Math.floor(input.ticketsOverride);
-  }
-  recordFocusSession(data, input);
-  return mins;
-}
-function rollDice(data, betInput, opts = {}) {
-  const check = canRollDice(data);
-  if (!check.ok) {
-    return { ok: false, error: check.reason };
-  }
-  const maxBet = getMaxBet(data.state.coins, data.settings.gameMode);
-  const bet = Math.floor(Number(betInput));
-  if (!Number.isFinite(bet) || bet < 1 || bet > maxBet) {
-    return { ok: false, error: "invalid_bet" };
-  }
-  const rng = opts.rng ?? Math.random;
-  const rawRoll = Math.floor(rng() * 8) + 1;
-  const roll = Math.min(8, Math.max(1, rawRoll));
-  const multiplier = DICE_MULTIPLIERS[roll];
-  const rawDelta = Math.sign(multiplier) * Math.max(1, Math.trunc(Math.abs(bet * multiplier)));
-  const coinsBefore = data.state.coins;
-  const coinsAfter = Math.max(0, coinsBefore + rawDelta);
-  const appliedDelta = coinsAfter - coinsBefore;
-  if (data.settings.gameMode === "balanced") {
-    data.state.tickets = Math.max(0, data.state.tickets - 1);
-  }
-  data.state.coins = coinsAfter;
-  data.state.totalDiceNet += appliedDelta;
-  const record = {
-    ts: opts.now ?? Date.now(),
-    roll,
-    multiplier,
-    bet,
-    rawDelta,
-    appliedDelta,
-    coinsAfter
-  };
-  data.state.rollHistory = [record, ...data.state.rollHistory].slice(0, MAX_ROLL_HISTORY);
-  return { ok: true, record };
-}
-function computeRollStats(historyNewestFirst) {
-  const totalRolls = historyNewestFirst.length;
-  if (totalRolls === 0) {
-    return {
-      totalRolls: 0,
-      winCount: 0,
-      winRatePct: 0,
-      biggestWin: 0,
-      biggestLoss: 0,
-      currentStreak: { type: "none", count: 0 },
-      bestWinStreak: 0
-    };
-  }
-  let winCount = 0;
-  let biggestWin = 0;
-  let biggestLoss = 0;
-  for (const r of historyNewestFirst) {
-    if (r.multiplier > 0) winCount += 1;
-    if (r.appliedDelta > biggestWin) biggestWin = r.appliedDelta;
-    if (r.appliedDelta < biggestLoss) biggestLoss = r.appliedDelta;
-  }
-  const firstIsWin = historyNewestFirst[0].multiplier > 0;
-  let streakCount = 0;
-  for (const r of historyNewestFirst) {
-    if (r.multiplier > 0 === firstIsWin) {
-      streakCount += 1;
-    } else {
-      break;
-    }
-  }
-  let bestWinStreak = 0;
-  let run = 0;
-  for (let i = historyNewestFirst.length - 1; i >= 0; i--) {
-    if (historyNewestFirst[i].multiplier > 0) {
-      run += 1;
-      if (run > bestWinStreak) bestWinStreak = run;
-    } else {
-      run = 0;
-    }
-  }
-  return {
-    totalRolls,
-    winCount,
-    winRatePct: Math.round(winCount / totalRolls * 100),
-    biggestWin,
-    biggestLoss,
-    currentStreak: {
-      type: firstIsWin ? "win" : "loss",
-      count: streakCount
-    },
-    bestWinStreak
-  };
-}
-function prestigeForCrown(data) {
-  const rank = resolveRank(data.state.coins, data.settings.rankTheme);
-  if (!rank.isMaxRank) {
-    return { ok: false, error: "not_max_rank" };
-  }
-  data.state.coins = 0;
-  data.state.crowns += 1;
-  return { ok: true };
+function getLogicalDayKey(nowMs, dayCutoffHour = 0) {
+  const start = new Date(getLogicalTodayStartMs(nowMs, dayCutoffHour));
+  const y = start.getFullYear();
+  const m = String(start.getMonth() + 1).padStart(2, "0");
+  const d = String(start.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 // src/engine/timer.ts
@@ -1033,6 +1105,8 @@ var MESSAGES = {
     spiralMissingFallback: "Nautilus Spiral not detected — using standalone timer",
     syncNow: "Sync now",
     syncedNotice: "Synced +{coins} coins from Nautilus Spiral",
+    syncedTicketsNotice: "Synced +{coins} coins · +{tickets} ticket(s) from Nautilus Spiral",
+    syncedDailyTicketsNotice: "Synced +{coins} coins · +{tickets} ticket(s) (incl. +1 daily bonus!)",
     syncedBonusNotice: "Synced +{coins} coins (incl. +{bonus} from [#A] mainline!)",
     mainlineClearNotice: "Daily [#A] Mainline Cleared! +{coins} coins · +{tickets} ticket",
     nothingNewToSync: "Already up to date with Nautilus Spiral",
@@ -1062,11 +1136,13 @@ var MESSAGES = {
     prestigeBtn: "Prestige for a Crown 👑",
     prestigedNotice: "Prestiged! Earned Crown #{crowns}.",
     rollTheDice: "Roll the Dice",
-    diceSubtitleBalanced: "Each completed session grants 1 ticket · max bet 25% of coins",
+    diceSubtitleBalanced: "+1 ticket / {unit}m focus (partials count) · +1 daily first bonus · 25% max bet",
     diceSubtitleClassic: "Classic mode · unlimited rolls · up to 100% all-in",
     ticketsLeft: "{n} tickets",
-    noTicketsHint: "Complete a focus session to earn a dice ticket",
-    noCoinsHint: "Focus first to earn coins before rolling",
+    ticketTooltip: "How to earn: +1 per {unit}m of focus (completed, partial & DOING all count) · +1 daily first-ticket bonus · +1 for clearing daily [#A] mainlines",
+    ticketProgressTooltip: "{remain}m more focus to earn your next ticket",
+    noTicketsHint: "{remain}m more focus for +1 ticket (+1 daily bonus; or switch to Classic mode in Settings)",
+    noCoinsHint: "Focus to earn coins first — your first session today grants 2 tickets!",
     betPlaceholder: "Bet ({min}–{max})",
     rollBtn: "Roll!",
     viewMore: "View More",
@@ -1101,8 +1177,12 @@ var MESSAGES = {
     untitledFocus: "Untitled focus",
     oddsLine: "Odds: (1: -4x) (2: -2x) (3: -1x) (4: -0.5x) (5: +0.5x) (6: +1x) (7: +2x) (8: +4x)",
     pomoWorkDoneNotice: "Focus complete! +{coins} coins",
+    pomoWorkDoneTicketsNotice: "Focus complete! +{coins} coins · +{tickets} ticket(s)",
+    pomoWorkDoneDailyNotice: "Focus complete! +{coins} coins · +{tickets} ticket(s) (incl. +1 daily bonus!)",
     pomoBreakDoneNotice: "Break finished! Ready to focus.",
     partialWorkNotice: "Partial focus logged: +{coins} coins",
+    partialWorkTicketNotice: "Partial focus logged: +{coins} coins · +{tickets} ticket(s)!",
+    partialWorkProgressNotice: "Partial focus logged: +{coins} coins · ticket progress {prog}/{unit}m",
     dailyNoteMissingNotice: "Today's Daily Note was not found; skipped write-back.",
     statusTooltip: "Click timer: Start/Pause · Click coins: Open Game · Right-click: Work/Break · Shift+Click: Reset",
     statusTooltipSpiral: "Synced with Nautilus Spiral · Click timer: Start/Stop · Click coins: Open Game",
@@ -1168,6 +1248,8 @@ var MESSAGES = {
     spiralMissingFallback: "未检测到螺旋日程，已回退为独立计时器",
     syncNow: "立即同步",
     syncedNotice: "已从螺旋日程同步 +{coins} 硬币",
+    syncedTicketsNotice: "已从螺旋日程同步 +{coins} 硬币 · +{tickets} 张骰子券",
+    syncedDailyTicketsNotice: "已从螺旋日程同步 +{coins} 硬币 · +{tickets} 张骰子券（含每日首轮 +1）",
     syncedBonusNotice: "已从螺旋日程同步 +{coins} 硬币（含 [#A] 主线加成 +{bonus}）",
     mainlineClearNotice: "今日 [#A] 主线全部通关！额外奖励 +{coins} 硬币 · +{tickets} 张骰子券",
     nothingNewToSync: "暂无新的螺旋日程专注记录",
@@ -1197,11 +1279,13 @@ var MESSAGES = {
     prestigeBtn: "转生领取皇冠 👑",
     prestigedNotice: "转生成功！已获得第 {crowns} 枚皇冠。",
     rollTheDice: "掷骰博弈",
-    diceSubtitleBalanced: "每完成 1 轮专注获 1 张骰子券 · 单把上限 25%",
+    diceSubtitleBalanced: "每累计 {unit}m 专注 +1 券（中断/DOING 皆计）· 每日首轮额外 +1 券 · 单把上限 25%",
     diceSubtitleClassic: "原版硬核模式 · 不限次数 · 可 100% 梭哈",
     ticketsLeft: "{n} 张券",
-    noTicketsHint: "完成一轮专注即可获得 1 张骰子券",
-    noCoinsHint: "先专注攒点硬币再来摇骰子吧",
+    ticketTooltip: "获取方式：每累计 {unit} 分钟专注 +1 券（完整、中断与 DOING 均累计）· 每日首轮额外 +1 券 · 今日 [#A] 主线全部通关 +1 券",
+    ticketProgressTooltip: "再专注 {remain} 分钟即可获得下一张骰子券",
+    noTicketsHint: "再专注 {remain} 分钟得下 1 张券（每日首轮再送 +1 张；想不限券可在设置切原版模式）",
+    noCoinsHint: "先专注攒点硬币吧——今日首轮完成直接送 2 张券！",
     betPlaceholder: "下注 ({min}–{max})",
     rollBtn: "掷骰!",
     viewMore: "查看战绩",
@@ -1236,8 +1320,12 @@ var MESSAGES = {
     untitledFocus: "自由专注",
     oddsLine: "赔率：(1: -4x) (2: -2x) (3: -1x) (4: -0.5x) (5: +0.5x) (6: +1x) (7: +2x) (8: +4x)",
     pomoWorkDoneNotice: "专注完成！+{coins} 硬币",
+    pomoWorkDoneTicketsNotice: "专注完成！+{coins} 硬币 · +{tickets} 张券",
+    pomoWorkDoneDailyNotice: "专注完成！+{coins} 硬币 · +{tickets} 张券（含每日首轮 +1！）",
     pomoBreakDoneNotice: "休息结束，准备开始下一轮专注。",
     partialWorkNotice: "已记录中途专注：+{coins} 硬币",
+    partialWorkTicketNotice: "已记录中途专注：+{coins} 硬币 · 满进度获得 +{tickets} 张券！",
+    partialWorkProgressNotice: "已记录中途专注：+{coins} 硬币 · 攒券进度 {prog}/{unit}m",
     dailyNoteMissingNotice: "未找到今日日记文件，跳过写回。",
     statusTooltip: "点击计时：开始/暂停 · 点击硬币：打开面板 · 右键：切工作/休息 · Shift+点击：重置",
     statusTooltipSpiral: "已联动螺旋日程 · 点击计时：开始/停止 · 点击硬币：打开面板",
@@ -1343,6 +1431,8 @@ function createDefaultData() {
       completedSessions: 0,
       currentTaskLabel: "",
       floatingPos: null,
+      ticketProgressMinutes: 0,
+      lastDailyTicketDay: "",
       rollHistory: [],
       focusHistory: [],
       spiralSync: createEmptySpiralSyncState()
@@ -1432,6 +1522,10 @@ function normalizeData(raw) {
       if (Array.isArray(sp.claimedMainlineDays)) {
         base.state.spiralSync.claimedMainlineDays = sp.claimedMainlineDays.filter((x) => typeof x === "string");
       }
+    }
+    base.state.ticketProgressMinutes = st.ticketProgressMinutes != null ? nonNegInt(st.ticketProgressMinutes, 0) : base.state.spiralSync.ticketBucketMinutes;
+    if (typeof st.lastDailyTicketDay === "string") {
+      base.state.lastDailyTicketDay = st.lastDailyTicketDay.trim().slice(0, 20);
     }
   }
   return base;
@@ -1836,17 +1930,6 @@ var PomoFloatingPill = class {
 
 // src/ui/game-modal.ts
 var import_obsidian4 = require("obsidian");
-
-// src/engine/day-boundary.ts
-function getLogicalTodayStartMs(nowMs, dayCutoffHour = 0) {
-  const cutoff = Math.max(0, Math.min(23, Math.floor(Number(dayCutoffHour) || 0)));
-  const d = new Date(nowMs);
-  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), cutoff, 0, 0, 0);
-  if (d.getHours() < cutoff) {
-    start.setDate(start.getDate() - 1);
-  }
-  return start.getTime();
-}
 
 // src/ui/sound.ts
 var sharedCtx = null;
@@ -2692,11 +2775,22 @@ var PomoGameModal = class extends import_obsidian4.Modal {
     const arenaTitle = arenaHead.createDiv({ cls: "np-arena-title" });
     attachLucide(arenaTitle, "dices", "np-lucide-sm");
     arenaTitle.createSpan({ text: tr("diceArenaTitle") });
+    const ticketUnit = getTicketUnitMinutes(data.settings.workMinutes);
+    const ticketProg = Math.max(0, data.state.ticketProgressMinutes || 0);
+    const ticketRemain = Math.max(1, ticketUnit - ticketProg);
     const arenaMeta = arenaHead.createDiv({ cls: "np-arena-meta" });
     if (data.settings.gameMode === "balanced") {
+      if (ticketProg > 0) {
+        const progPill = arenaMeta.createSpan({
+          cls: "np-ticket-progress",
+          text: `${ticketProg}/${ticketUnit}m`
+        });
+        progPill.setAttribute("title", tr("ticketProgressTooltip", { remain: ticketRemain }));
+      }
       const ticketBadge = arenaMeta.createSpan({
         cls: `np-ticket-badge ${data.state.tickets > 0 ? "has-tickets" : ""}`
       });
+      ticketBadge.setAttribute("title", tr("ticketTooltip", { unit: ticketUnit }));
       attachLucide(ticketBadge, "ticket", "np-lucide-xs");
       ticketBadge.createSpan({ text: tr("ticketsLeft", { n: data.state.tickets }) });
     }
@@ -2721,7 +2815,7 @@ var PomoGameModal = class extends import_obsidian4.Modal {
       statusLine.setText(this.lastBanner.text);
     } else {
       statusLine.setText(
-        data.settings.gameMode === "balanced" ? tr("diceSubtitleBalanced") : tr("diceSubtitleClassic")
+        data.settings.gameMode === "balanced" ? tr("diceSubtitleBalanced", { unit: ticketUnit }) : tr("diceSubtitleClassic")
       );
     }
     const maxBet = getMaxBet(data.state.coins, data.settings.gameMode);
@@ -2784,13 +2878,13 @@ var PomoGameModal = class extends import_obsidian4.Modal {
     } else if (!check.ok) {
       arena.createDiv({
         cls: "np-dice-hint",
-        text: check.reason === "no_coins" ? tr("noCoinsHint") : tr("noTicketsHint")
+        text: check.reason === "no_coins" ? tr("noCoinsHint") : tr("noTicketsHint", { remain: ticketRemain })
       });
     }
     if (maxBet > 0 && !check.ok) {
       arena.createDiv({
         cls: "np-dice-hint",
-        text: tr("noTicketsHint")
+        text: tr("noTicketsHint", { remain: ticketRemain })
       });
     }
     const triggerRoll = () => {
@@ -3500,19 +3594,9 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
       this.openGameModal();
       return;
     }
-    const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
     const partial = this.timer.switchPhase(Date.now());
     if (partial && partial.elapsedMinutes >= 1) {
-      const gained = awardFocus(this.dataModel, {
-        minutes: partial.elapsedMinutes,
-        completedSession: false
-      });
-      if (gained > 0) {
-        const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
-        this.playFocusOrRankCue(rankBefore, rankAfter, true);
-        new import_obsidian5.Notice(tr("partialWorkNotice", { coins: gained }));
-        void this.saveData(this.dataModel);
-      }
+      this.creditStandalonePartialFocus(partial.elapsedMinutes, Date.now());
     }
     this.refreshAllUi();
   }
@@ -3525,21 +3609,42 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
       }
       return;
     }
-    const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
     const partial = this.timer.reset(Date.now());
     if (partial && partial.elapsedMinutes >= 1) {
-      const gained = awardFocus(this.dataModel, {
-        minutes: partial.elapsedMinutes,
-        completedSession: false
-      });
-      if (gained > 0) {
-        const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
-        this.playFocusOrRankCue(rankBefore, rankAfter, true);
-        new import_obsidian5.Notice(tr("partialWorkNotice", { coins: gained }));
-        void this.saveData(this.dataModel);
-      }
+      this.creditStandalonePartialFocus(partial.elapsedMinutes, Date.now());
     }
     this.refreshAllUi();
+  }
+  creditStandalonePartialFocus(elapsedMinutes, nowMs) {
+    const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+    const ticketsBefore = this.dataModel.state.tickets;
+    const gained = awardFocus(this.dataModel, {
+      minutes: elapsedMinutes,
+      completedSession: false,
+      dayKey: getLogicalDayKey(nowMs, this.getDayCutoffHour()),
+      ts: nowMs
+    });
+    if (gained <= 0) return;
+    const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+    this.playFocusOrRankCue(rankBefore, rankAfter, true);
+    const ticketsGained = this.dataModel.state.tickets - ticketsBefore;
+    if (this.dataModel.settings.gameMode === "balanced") {
+      if (ticketsGained > 0) {
+        new import_obsidian5.Notice(tr("partialWorkTicketNotice", { coins: gained, tickets: ticketsGained }));
+      } else {
+        const unit = getTicketUnitMinutes(this.dataModel.settings.workMinutes);
+        new import_obsidian5.Notice(
+          tr("partialWorkProgressNotice", {
+            coins: gained,
+            prog: this.dataModel.state.ticketProgressMinutes,
+            unit
+          })
+        );
+      }
+    } else {
+      new import_obsidian5.Notice(tr("partialWorkNotice", { coins: gained }));
+    }
+    void this.saveData(this.dataModel);
   }
   async updateDurations(workMinutes, breakMinutes) {
     this.dataModel.settings.workMinutes = workMinutes;
@@ -3580,6 +3685,7 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
       }
     }
     const mainlineLabels = collectMainlineLabelsFromSnapshot(snap);
+    this.dataModel.state.spiralSync.ticketBucketMinutes = this.dataModel.state.ticketProgressMinutes;
     const delta = computeSpiralSyncDelta({
       mode,
       state,
@@ -3592,6 +3698,7 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
       mainlineBonusEnabled: this.dataModel.settings.spiralMainlineBonus
     });
     this.dataModel.state.spiralSync = delta.nextSyncState;
+    this.dataModel.state.ticketProgressMinutes = delta.nextSyncState.ticketBucketMinutes;
     const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
     let totalAddedCoins = delta.coinsDelta;
     let totalAddedTickets = delta.ticketsDelta;
@@ -3633,6 +3740,8 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
       this.dataModel.state.totalFocusMinutes += delta.focusMinutesDelta;
       this.dataModel.state.tickets += totalAddedTickets;
       this.dataModel.state.completedSessions += delta.sessionsDelta;
+      const dailyBonus = !needBaseline && delta.ticketsDelta > 0 ? claimDailyFirstTicketBonus(this.dataModel, getLogicalDayKey(Date.now(), dayCutoffHour)) : 0;
+      const syncedTicketsWithDaily = delta.ticketsDelta + dailyBonus;
       const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
       const soundOpts = this.getSoundOptions();
       if (opts.fromPomodoroCompletion) {
@@ -3656,7 +3765,7 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
           6e3
         );
       } else if (showNotice && delta.coinsDelta > 0) {
-        const msg = delta.bonusCoinsDelta > 0 ? tr("syncedBonusNotice", { coins: delta.coinsDelta, bonus: delta.bonusCoinsDelta }) : tr("syncedNotice", { coins: delta.coinsDelta });
+        const msg = delta.bonusCoinsDelta > 0 ? tr("syncedBonusNotice", { coins: delta.coinsDelta, bonus: delta.bonusCoinsDelta }) : dailyBonus > 0 ? tr("syncedDailyTicketsNotice", { coins: delta.coinsDelta, tickets: syncedTicketsWithDaily }) : syncedTicketsWithDaily > 0 ? tr("syncedTicketsNotice", { coins: delta.coinsDelta, tickets: syncedTicketsWithDaily }) : tr("syncedNotice", { coins: delta.coinsDelta });
         new import_obsidian5.Notice(msg, 4500);
       }
       return totalAddedCoins;
@@ -3682,10 +3791,12 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
         snap = null;
       }
     }
+    this.dataModel.state.spiralSync.ticketBucketMinutes = this.dataModel.state.ticketProgressMinutes;
+    const dayCutoffHour = resolveSpiralDayCutoff(api);
     const delta = importTodayFocus({
       mode: this.dataModel.settings.dataSource,
       state: api.getState?.(),
-      dayCutoffHour: resolveSpiralDayCutoff(api),
+      dayCutoffHour,
       workMinutes: this.dataModel.settings.workMinutes,
       syncState: this.dataModel.state.spiralSync,
       todayKey,
@@ -3693,6 +3804,7 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
       mainlineBonusEnabled: this.dataModel.settings.spiralMainlineBonus
     });
     this.dataModel.state.spiralSync = delta.nextSyncState;
+    this.dataModel.state.ticketProgressMinutes = delta.nextSyncState.ticketBucketMinutes;
     if (delta.coinsDelta > 0 || delta.ticketsDelta > 0 || delta.sessionsDelta > 0) {
       const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
       this.dataModel.state.coins += delta.coinsDelta;
@@ -3700,6 +3812,9 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
       this.dataModel.state.totalFocusMinutes += delta.focusMinutesDelta;
       this.dataModel.state.tickets += delta.ticketsDelta;
       this.dataModel.state.completedSessions += delta.sessionsDelta;
+      if (delta.ticketsDelta > 0) {
+        claimDailyFirstTicketBonus(this.dataModel, getLogicalDayKey(Date.now(), dayCutoffHour));
+      }
       for (const item of delta.focusItems) {
         recordFocusSession(this.dataModel, {
           ts: item.ts,
@@ -3769,12 +3884,18 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
         this.floatingPill?.triggerCompletePulse();
         if (done.completedPhase === "work") {
           const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+          const ticketsBefore = this.dataModel.state.tickets;
+          const hadDailyBefore = this.dataModel.state.lastDailyTicketDay;
+          const dayKey = getLogicalDayKey(nowMs, this.getDayCutoffHour());
           const gained = awardFocus(this.dataModel, {
             minutes: done.elapsedMinutes,
             completedSession: true,
+            dayKey,
             ts: nowMs
           });
           const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+          const ticketsGained = this.dataModel.state.tickets - ticketsBefore;
+          const gotDailyBonus = hadDailyBefore !== dayKey && this.dataModel.state.lastDailyTicketDay === dayKey;
           playCompleteSound(soundOpts);
           if (rankAfter.tierIndex > rankBefore.tierIndex) {
             window.setTimeout(() => playTierUpSound(soundOpts), 360);
@@ -3783,7 +3904,7 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
           } else {
             window.setTimeout(() => playCoinSound(soundOpts), 360);
           }
-          const msg = tr("pomoWorkDoneNotice", { coins: gained });
+          const msg = gotDailyBonus && ticketsGained > 0 ? tr("pomoWorkDoneDailyNotice", { coins: gained, tickets: ticketsGained }) : ticketsGained > 0 ? tr("pomoWorkDoneTicketsNotice", { coins: gained, tickets: ticketsGained }) : tr("pomoWorkDoneNotice", { coins: gained });
           new import_obsidian5.Notice(msg, 6e3);
           sendDesktopNotification(this.dataModel.settings.desktopNotifications, tr("pluginName"), msg);
           if (this.dataModel.settings.writeToDailyNote) {

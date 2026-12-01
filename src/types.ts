@@ -69,6 +69,8 @@ export interface PomoGameState {
   completedSessions: number;
   currentTaskLabel: string;
   floatingPos: FloatingPos | null;
+  ticketProgressMinutes: number;
+  lastDailyTicketDay: string;
   rollHistory: RollRecord[];
   focusHistory: FocusRecord[];
   spiralSync: SpiralSyncState;
@@ -122,6 +124,8 @@ export function createDefaultData(): PomoGameData {
       completedSessions: 0,
       currentTaskLabel: "",
       floatingPos: null,
+      ticketProgressMinutes: 0,
+      lastDailyTicketDay: "",
       rollHistory: [],
       focusHistory: [],
       spiralSync: createEmptySpiralSyncState(),
@@ -223,6 +227,13 @@ export function normalizeData(raw: unknown): PomoGameData {
       if (Array.isArray(sp.claimedMainlineDays)) {
         base.state.spiralSync.claimedMainlineDays = sp.claimedMainlineDays.filter((x): x is string => typeof x === "string");
       }
+    }
+    base.state.ticketProgressMinutes =
+      st.ticketProgressMinutes != null
+        ? nonNegInt(st.ticketProgressMinutes, 0)
+        : base.state.spiralSync.ticketBucketMinutes;
+    if (typeof st.lastDailyTicketDay === "string") {
+      base.state.lastDailyTicketDay = st.lastDailyTicketDay.trim().slice(0, 20);
     }
   }
 

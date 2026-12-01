@@ -14,7 +14,13 @@ import {
   type SpiralSnapshotLike,
   type SpiralTaskCandidate,
 } from "./bridge/nautilus-spiral.ts";
-import { awardFocus, recordFocusSession } from "./engine/game.ts";
+import { getLogicalDayKey } from "./engine/day-boundary.ts";
+import {
+  awardFocus,
+  claimDailyFirstTicketBonus,
+  getTicketUnitMinutes,
+  recordFocusSession,
+} from "./engine/game.ts";
 import { resolveRank } from "./engine/ranks.ts";
 import { PomodoroTimer, type TimerSnapshot } from "./engine/timer.ts";
 import { tr } from "./i18n.ts";
@@ -349,19 +355,9 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       return;
     }
 
-    const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
     const partial = this.timer.switchPhase(Date.now());
     if (partial && partial.elapsedMinutes >= 1) {
-      const gained = awardFocus(this.dataModel, {
-        minutes: partial.elapsedMinutes,
-        completedSession: false,
-      });
-      if (gained > 0) {
-        const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
-        this.playFocusOrRankCue(rankBefore, rankAfter, true);
-        new Notice(tr("partialWorkNotice", { coins: gained }));
-        void this.saveData(this.dataModel);
-      }
+      this.creditStandalonePartialFocus(partial.elapsedMinutes, Date.now());
     }
     this.refreshAllUi();
   }
@@ -376,21 +372,45 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       return;
     }
 
-    const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
     const partial = this.timer.reset(Date.now());
     if (partial && partial.elapsedMinutes >= 1) {
-      const gained = awardFocus(this.dataModel, {
-        minutes: partial.elapsedMinutes,
-        completedSession: false,
-      });
-      if (gained > 0) {
-        const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
-        this.playFocusOrRankCue(rankBefore, rankAfter, true);
-        new Notice(tr("partialWorkNotice", { coins: gained }));
-        void this.saveData(this.dataModel);
-      }
+      this.creditStandalonePartialFocus(partial.elapsedMinutes, Date.now());
     }
     this.refreshAllUi();
+  }
+
+  private creditStandalonePartialFocus(elapsedMinutes: number, nowMs: number): void {
+    const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+    const ticketsBefore = this.dataModel.state.tickets;
+    const gained = awardFocus(this.dataModel, {
+      minutes: elapsedMinutes,
+      completedSession: false,
+      dayKey: getLogicalDayKey(nowMs, this.getDayCutoffHour()),
+      ts: nowMs,
+    });
+    if (gained <= 0) return;
+
+    const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+    this.playFocusOrRankCue(rankBefore, rankAfter, true);
+
+    const ticketsGained = this.dataModel.state.tickets - ticketsBefore;
+    if (this.dataModel.settings.gameMode === "balanced") {
+      if (ticketsGained > 0) {
+        new Notice(tr("partialWorkTicketNotice", { coins: gained, tickets: ticketsGained }));
+      } else {
+        const unit = getTicketUnitMinutes(this.dataModel.settings.workMinutes);
+        new Notice(
+          tr("partialWorkProgressNotice", {
+            coins: gained,
+            prog: this.dataModel.state.ticketProgressMinutes,
+            unit,
+          }),
+        );
+      }
+    } else {
+      new Notice(tr("partialWorkNotice", { coins: gained }));
+    }
+    void this.saveData(this.dataModel);
   }
 
   async updateDurations(workMinutes: number, breakMinutes: number): Promise<void> {
@@ -437,6 +457,7 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
     }
     const mainlineLabels = collectMainlineLabelsFromSnapshot(snap);
 
+    this.dataModel.state.spiralSync.ticketBucketMinutes = this.dataModel.state.ticketProgressMinutes;
     const delta = computeSpiralSyncDelta({
       mode,
       state,
@@ -450,6 +471,7 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
     });
 
     this.dataModel.state.spiralSync = delta.nextSyncState;
+    this.dataModel.state.ticketProgressMinutes = delta.nextSyncState.ticketBucketMinutes;
 
     const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
     let totalAddedCoins = delta.coinsDelta;
@@ -498,6 +520,11 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       this.dataModel.state.tickets += totalAddedTickets;
       this.dataModel.state.completedSessions += delta.sessionsDelta;
 
+      const dailyBonus = !needBaseline && delta.ticketsDelta > 0
+        ? claimDailyFirstTicketBonus(this.dataModel, getLogicalDayKey(Date.now(), dayCutoffHour))
+        : 0;
+      const syncedTicketsWithDaily = delta.ticketsDelta + dailyBonus;
+
       const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
       const soundOpts = this.getSoundOptions();
 
@@ -528,7 +555,11 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       } else if (showNotice && delta.coinsDelta > 0) {
         const msg = delta.bonusCoinsDelta > 0
           ? tr("syncedBonusNotice", { coins: delta.coinsDelta, bonus: delta.bonusCoinsDelta })
-          : tr("syncedNotice", { coins: delta.coinsDelta });
+          : dailyBonus > 0
+            ? tr("syncedDailyTicketsNotice", { coins: delta.coinsDelta, tickets: syncedTicketsWithDaily })
+            : syncedTicketsWithDaily > 0
+              ? tr("syncedTicketsNotice", { coins: delta.coinsDelta, tickets: syncedTicketsWithDaily })
+              : tr("syncedNotice", { coins: delta.coinsDelta });
         new Notice(msg, 4500);
       }
       return totalAddedCoins;
@@ -559,10 +590,12 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       }
     }
 
+    this.dataModel.state.spiralSync.ticketBucketMinutes = this.dataModel.state.ticketProgressMinutes;
+    const dayCutoffHour = resolveSpiralDayCutoff(api);
     const delta = importTodayFocus({
       mode: this.dataModel.settings.dataSource,
       state: api.getState?.(),
-      dayCutoffHour: resolveSpiralDayCutoff(api),
+      dayCutoffHour,
       workMinutes: this.dataModel.settings.workMinutes,
       syncState: this.dataModel.state.spiralSync,
       todayKey,
@@ -571,6 +604,7 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
     });
 
     this.dataModel.state.spiralSync = delta.nextSyncState;
+    this.dataModel.state.ticketProgressMinutes = delta.nextSyncState.ticketBucketMinutes;
     if (delta.coinsDelta > 0 || delta.ticketsDelta > 0 || delta.sessionsDelta > 0) {
       const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
       this.dataModel.state.coins += delta.coinsDelta;
@@ -578,6 +612,9 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       this.dataModel.state.totalFocusMinutes += delta.focusMinutesDelta;
       this.dataModel.state.tickets += delta.ticketsDelta;
       this.dataModel.state.completedSessions += delta.sessionsDelta;
+      if (delta.ticketsDelta > 0) {
+        claimDailyFirstTicketBonus(this.dataModel, getLogicalDayKey(Date.now(), dayCutoffHour));
+      }
       for (const item of delta.focusItems) {
         recordFocusSession(this.dataModel, {
           ts: item.ts,
@@ -657,12 +694,18 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
         this.floatingPill?.triggerCompletePulse();
         if (done.completedPhase === "work") {
           const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+          const ticketsBefore = this.dataModel.state.tickets;
+          const hadDailyBefore = this.dataModel.state.lastDailyTicketDay;
+          const dayKey = getLogicalDayKey(nowMs, this.getDayCutoffHour());
           const gained = awardFocus(this.dataModel, {
             minutes: done.elapsedMinutes,
             completedSession: true,
+            dayKey,
             ts: nowMs,
           });
           const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+          const ticketsGained = this.dataModel.state.tickets - ticketsBefore;
+          const gotDailyBonus = hadDailyBefore !== dayKey && this.dataModel.state.lastDailyTicketDay === dayKey;
           playCompleteSound(soundOpts);
           if (rankAfter.tierIndex > rankBefore.tierIndex) {
             window.setTimeout(() => playTierUpSound(soundOpts), 360);
@@ -672,7 +715,11 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
             window.setTimeout(() => playCoinSound(soundOpts), 360);
           }
 
-          const msg = tr("pomoWorkDoneNotice", { coins: gained });
+          const msg = gotDailyBonus && ticketsGained > 0
+            ? tr("pomoWorkDoneDailyNotice", { coins: gained, tickets: ticketsGained })
+            : ticketsGained > 0
+              ? tr("pomoWorkDoneTicketsNotice", { coins: gained, tickets: ticketsGained })
+              : tr("pomoWorkDoneNotice", { coins: gained });
           new Notice(msg, 6000);
           sendDesktopNotification(this.dataModel.settings.desktopNotifications, tr("pluginName"), msg);
           if (this.dataModel.settings.writeToDailyNote) {

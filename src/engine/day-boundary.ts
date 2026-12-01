@@ -7,3 +7,11 @@ export function getLogicalTodayStartMs(nowMs: number, dayCutoffHour = 0): number
   }
   return start.getTime();
 }
+
+export function getLogicalDayKey(nowMs: number, dayCutoffHour = 0): string {
+  const start = new Date(getLogicalTodayStartMs(nowMs, dayCutoffHour));
+  const y = start.getFullYear();
+  const m = String(start.getMonth() + 1).padStart(2, "0");
+  const d = String(start.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}

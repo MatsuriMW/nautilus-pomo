@@ -168,4 +168,36 @@ describe("dice and focus economy", () => {
     assert.deepEqual(stats.currentStreak, { type: "win", count: 1 });
     assert.equal(stats.bestWinStreak, 2);
   });
+
+  it("accumulates partial/long focus into ticketProgressMinutes and awards +1 daily first-ticket bonus", () => {
+    const data = createDefaultData();
+    data.settings.workMinutes = 25;
+
+    // 10m partial -> banked (0 tickets, 10m progress)
+    awardFocus(data, { minutes: 10, completedSession: false, dayKey: "2026-12-02", ts: 1 });
+    assert.equal(data.state.tickets, 0);
+    assert.equal(data.state.ticketProgressMinutes, 10);
+
+    // +15m partial reaches 25m -> +1 base ticket + +1 daily bonus = 2 tickets, 0 remaining
+    awardFocus(data, { minutes: 15, completedSession: false, dayKey: "2026-12-02", ts: 2 });
+    assert.equal(data.state.tickets, 2);
+    assert.equal(data.state.ticketProgressMinutes, 0);
+    assert.equal(data.state.lastDailyTicketDay, "2026-12-02");
+
+    // 45m completed same day -> +1 base ticket (no second daily bonus), banks 20m
+    awardFocus(data, { minutes: 45, completedSession: true, dayKey: "2026-12-02", ts: 3 });
+    assert.equal(data.state.tickets, 3);
+    assert.equal(data.state.ticketProgressMinutes, 20);
+
+    // Second 45m same day -> 20 + 45 = 65m => +2 base tickets, banks 15m
+    awardFocus(data, { minutes: 45, completedSession: true, dayKey: "2026-12-02", ts: 4 });
+    assert.equal(data.state.tickets, 5);
+    assert.equal(data.state.ticketProgressMinutes, 15);
+
+    // Next day 10m partial -> 15 + 10 = 25m => +1 base + +1 new day bonus = +2 tickets
+    awardFocus(data, { minutes: 10, completedSession: false, dayKey: "2026-12-03", ts: 5 });
+    assert.equal(data.state.tickets, 7);
+    assert.equal(data.state.ticketProgressMinutes, 0);
+    assert.equal(data.state.lastDailyTicketDay, "2026-12-03");
+  });
 });

@@ -1,4 +1,5 @@
 import type { DataSourceMode, SpiralSyncState } from "../types.ts";
+import { getTicketUnitMinutes } from "../engine/game.ts";
 
 export interface SpiralPomodoroSummary {
   label: string;
@@ -385,6 +386,7 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
 
   const isFirstInit = !input.syncState.baselineInitialized && Boolean(input.initializeBaselineOnly);
   const bonusEnabled = Boolean(input.mainlineBonusEnabled);
+  const unit = getTicketUnitMinutes(input.workMinutes);
 
   let coinsDelta = 0;
   let bonusCoinsDelta = 0;
@@ -410,7 +412,12 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
           coinsDelta += totalCoins;
           bonusCoinsDelta += bonus;
           focusMinutesDelta += mins;
-          ticketsDelta += 1;
+          ticketBucketMinutes += Math.max(unit, mins);
+          const earnedTickets = Math.floor(ticketBucketMinutes / unit);
+          if (earnedTickets > 0) {
+            ticketsDelta += earnedTickets;
+            ticketBucketMinutes %= unit;
+          }
           sessionsDelta += 1;
           focusItems.push({
             ts: entry.end,
@@ -441,6 +448,12 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
           coinsDelta += totalCoins;
           bonusCoinsDelta += bonus;
           focusMinutesDelta += mins;
+          ticketBucketMinutes += mins;
+          const earnedTickets = Math.floor(ticketBucketMinutes / unit);
+          if (earnedTickets > 0) {
+            ticketsDelta += earnedTickets;
+            ticketBucketMinutes %= unit;
+          }
           focusItems.push({
             ts: entry.end,
             minutes: mins,
@@ -484,7 +497,7 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
             const label = (entry.label || "").trim();
             const isMain = bonusEnabled && isMainlineTask(label, input.mainlineLabels);
             newDayPomoMins += mins;
-            ticketsDelta += 1;
+            ticketBucketMinutes += Math.max(unit, mins);
             sessionsDelta += 1;
             newPomoItems.push({
               ts: entry.end,
@@ -514,6 +527,7 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
             const label = (entry.label || "").trim();
             const isMain = bonusEnabled && isMainlineTask(label, input.mainlineLabels);
             newDayPomoMins += elapsed;
+            ticketBucketMinutes += elapsed;
             newPomoItems.push({
               ts: entry.end,
               minutes: elapsed,
@@ -577,12 +591,11 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
         const addedNonPomo = Math.max(0, nonPomoDayMinutes - prevNonPomo);
         if (addedNonPomo > 0) {
           ticketBucketMinutes += addedNonPomo;
-          const unit = Math.max(1, Math.round(input.workMinutes));
-          const earnedTickets = Math.floor(ticketBucketMinutes / unit);
-          if (earnedTickets > 0) {
-            ticketsDelta += earnedTickets;
-            ticketBucketMinutes %= unit;
-          }
+        }
+        const earnedTickets = Math.floor(ticketBucketMinutes / unit);
+        if (earnedTickets > 0) {
+          ticketsDelta += earnedTickets;
+          ticketBucketMinutes %= unit;
         }
       }
 

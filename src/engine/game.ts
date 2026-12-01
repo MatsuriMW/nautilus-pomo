@@ -3,6 +3,7 @@ import { resolveRank } from "./ranks.ts";
 
 export const MAX_ROLL_HISTORY = 100;
 export const MAX_FOCUS_HISTORY = 100;
+export const DEFAULT_TICKET_UNIT_MINUTES = 25;
 
 export const DICE_MULTIPLIERS: Readonly<Record<number, number>> = Object.freeze({
   1: -4,
@@ -19,12 +20,60 @@ export interface FocusAwardInput {
   minutes: number;
   completedSession: boolean;
   ticketsOverride?: number;
+  dayKey?: string;
   label?: string;
   source?: DataSourceMode;
   ts?: number;
   coinsOverride?: number;
   isMainline?: boolean;
   bonusCoins?: number;
+}
+
+export function getTicketUnitMinutes(workMinutes: number): number {
+  const safe = Math.round(Number(workMinutes) || DEFAULT_TICKET_UNIT_MINUTES);
+  return Math.min(DEFAULT_TICKET_UNIT_MINUTES, Math.max(1, safe));
+}
+
+export function claimDailyFirstTicketBonus(data: PomoGameData, dayKey?: string): number {
+  const key = String(dayKey || "").trim();
+  if (!key || data.state.lastDailyTicketDay === key) {
+    return 0;
+  }
+  data.state.lastDailyTicketDay = key;
+  data.state.tickets += 1;
+  return 1;
+}
+
+export function applyFocusTicketProgress(
+  data: PomoGameData,
+  opts: { minutes: number; completedSession: boolean; dayKey?: string },
+): {
+  earnedTickets: number;
+  baseTickets: number;
+  dailyBonusTickets: number;
+  progressMinutes: number;
+  unitMinutes: number;
+} {
+  const unitMinutes = getTicketUnitMinutes(data.settings.workMinutes);
+  const mins = Math.max(0, Math.floor(Number.isFinite(opts.minutes) ? opts.minutes : 0));
+  const credited = opts.completedSession ? Math.max(unitMinutes, mins) : mins;
+
+  let bucket = Math.max(0, Math.floor(data.state.ticketProgressMinutes || 0)) + credited;
+  const baseTickets = Math.floor(bucket / unitMinutes);
+  bucket %= unitMinutes;
+
+  data.state.ticketProgressMinutes = bucket;
+  data.state.spiralSync.ticketBucketMinutes = bucket;
+  data.state.tickets += baseTickets;
+
+  const dailyBonusTickets = baseTickets > 0 ? claimDailyFirstTicketBonus(data, opts.dayKey) : 0;
+  return {
+    earnedTickets: baseTickets + dailyBonusTickets,
+    baseTickets,
+    dailyBonusTickets,
+    progressMinutes: bucket,
+    unitMinutes,
+  };
 }
 
 export interface RollDiceResult {
@@ -89,9 +138,19 @@ export function awardFocus(data: PomoGameData, input: FocusAwardInput): number {
 
   if (input.completedSession) {
     data.state.completedSessions += 1;
-    data.state.tickets += input.ticketsOverride ?? 1;
-  } else if (input.ticketsOverride && input.ticketsOverride > 0) {
-    data.state.tickets += Math.floor(input.ticketsOverride);
+  }
+
+  if (input.ticketsOverride != null) {
+    const extra = Math.max(0, Math.floor(input.ticketsOverride));
+    if (extra > 0) {
+      data.state.tickets += extra;
+    }
+  } else {
+    applyFocusTicketProgress(data, {
+      minutes: mins,
+      completedSession: input.completedSession,
+      dayKey: input.dayKey,
+    });
   }
 
   recordFocusSession(data, input);

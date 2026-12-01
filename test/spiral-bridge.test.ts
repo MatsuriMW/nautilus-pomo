@@ -348,4 +348,64 @@ describe("Nautilus Spiral bridge", () => {
     assert.equal(defaults.settings.dataSource, "standalone");
     assert.equal(defaults.settings.writeToDailyNote, true);
   });
+
+  it("credits long and interrupted Spiral pomodoros into unified ticketBucketMinutes", () => {
+    const t0 = new Date(2026, 11, 2, 10, 0, 0).getTime();
+    const baseline = createEmptySpiralSyncState();
+    baseline.baselineInitialized = true;
+
+    // 45m completed pomodoro in spiral-pomodoro (unit=25) -> 1 ticket, 20m banked
+    const first = computeSpiralSyncDelta({
+      mode: "spiral-pomodoro",
+      state: {
+        pomodoroHistory: {
+          "2026-12-02": [{ start: t0, end: t0 + 45 * 60_000, minutes: 45, label: "Deep work" }],
+        },
+      },
+      dayCutoffHour: 0,
+      workMinutes: 25,
+      syncState: baseline,
+      todayKey: "2026-12-02",
+    });
+    assert.equal(first.ticketsDelta, 1);
+    assert.equal(first.nextSyncState.ticketBucketMinutes, 20);
+
+    // Subsequent 10m interrupted pomodoro -> 20 + 10 = 30 -> +1 ticket, 5m remaining
+    const second = computeSpiralSyncDelta({
+      mode: "spiral-pomodoro",
+      state: {
+        pomodoroHistory: {
+          "2026-12-02": [{ start: t0, end: t0 + 45 * 60_000, minutes: 45, label: "Deep work" }],
+        },
+        pomodoroInterrupted: {
+          "2026-12-02": [{ start: t0 + 60 * 60_000, end: t0 + 70 * 60_000, planned: 25, elapsed: 10, label: "Quick push" }],
+        },
+      },
+      dayCutoffHour: 0,
+      workMinutes: 25,
+      syncState: first.nextSyncState,
+      todayKey: "2026-12-02",
+    });
+    assert.equal(second.ticketsDelta, 1);
+    assert.equal(second.nextSyncState.ticketBucketMinutes, 5);
+
+    // spiral-all also credits interrupted pomodoros into ticketBucketMinutes
+    const allBaseline = createEmptySpiralSyncState();
+    allBaseline.baselineInitialized = true;
+    const allInterrupted = computeSpiralSyncDelta({
+      mode: "spiral-all",
+      state: {
+        pomodoroInterrupted: {
+          "2026-12-02": [{ start: t0 + 90 * 60_000, end: t0 + 120 * 60_000, planned: 45, elapsed: 30, label: "Interrupted block" }],
+        },
+      },
+      dayCutoffHour: 0,
+      workMinutes: 25,
+      syncState: allBaseline,
+      todayKey: "2026-12-02",
+    });
+    assert.equal(allInterrupted.coinsDelta, 30);
+    assert.equal(allInterrupted.ticketsDelta, 1);
+    assert.equal(allInterrupted.nextSyncState.ticketBucketMinutes, 5);
+  });
 });
