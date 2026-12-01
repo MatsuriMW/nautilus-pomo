@@ -54,7 +54,18 @@ export interface SpiralTaskCandidate {
   label: string;
   main: boolean;
   refPath: string;
+  refLine?: number;
   isDoing: boolean;
+}
+
+export interface SpiralParsedItem {
+  kind?: string;
+  state?: string;
+  line?: number;
+  label?: string;
+  kw?: string | null;
+  inheritedFrom?: number | null;
+  inheritedLabel?: string | null;
 }
 
 export interface NautilusSpiralApiLike {
@@ -65,6 +76,7 @@ export interface NautilusSpiralApiLike {
   todayPath?: () => string;
   openToday?: (reuse?: boolean) => Promise<unknown>;
   isPomodoroModalOpen?: () => boolean;
+  parseJournal?: (content: string, cfg?: unknown) => SpiralParsedItem[];
   snapshot?: (opts?: Record<string, unknown>) => Promise<SpiralSnapshotLike>;
   getConfig?: () => { format?: string; dayCutoff?: number };
   getState?: () => SpiralExternalState;
@@ -148,6 +160,70 @@ export function normalizeTaskKey(label: string): string {
     .toLowerCase();
 }
 
+export function spiralWorkKey(label: string): string {
+  return String(label || "")
+    .replace(/\[#[ABC]\]\s*/gi, "")
+    .replace(/\s*←\s*\S+\s*$/, "")
+    .trim();
+}
+
+function resolveVaultPath(rawPathOrUri: string | null | undefined, fallback: string): string {
+  const raw = String(rawPathOrUri || "").trim();
+  if (!raw) return fallback;
+  if (raw.startsWith("obsidian://")) {
+    if (fallback) return fallback;
+    const queryIdx = raw.indexOf("?");
+    if (queryIdx !== -1) {
+      const params = new URLSearchParams(raw.slice(queryIdx + 1));
+      const note = params.get("note");
+      if (note) return note.trim();
+    }
+    return "";
+  }
+  return raw;
+}
+
+export function findSpiralTaskItem(
+  items: ReadonlyArray<SpiralParsedItem>,
+  targetLabel: string,
+  refLine?: number,
+): SpiralParsedItem | null {
+  const openTasks = items.filter((item) => item.kind === "task" && item.state !== "done");
+  if (openTasks.length === 0) return null;
+
+  const targetExact = spiralWorkKey(targetLabel);
+  if (targetExact) {
+    const exactMatches = openTasks.filter((item) => {
+      const raw = item.inheritedFrom != null ? (item.inheritedLabel || item.label || "") : (item.label || "");
+      return spiralWorkKey(raw) === targetExact;
+    });
+    if (exactMatches.length > 0) {
+      if (refLine != null && exactMatches.length > 1) {
+        const lineHit = exactMatches.find((item) => item.line === refLine || item.line === refLine - 1);
+        if (lineHit) return lineHit;
+      }
+      return exactMatches[0];
+    }
+  }
+
+  const targetNorm = normalizeTaskKey(targetLabel);
+  if (targetNorm) {
+    const ciMatches = openTasks.filter((item) => {
+      const raw = item.inheritedFrom != null ? (item.inheritedLabel || item.label || "") : (item.label || "");
+      return normalizeTaskKey(spiralWorkKey(raw)) === targetNorm;
+    });
+    if (ciMatches.length > 0) {
+      if (refLine != null && ciMatches.length > 1) {
+        const lineHit = ciMatches.find((item) => item.line === refLine || item.line === refLine - 1);
+        if (lineHit) return lineHit;
+      }
+      return ciMatches[0];
+    }
+  }
+
+  return null;
+}
+
 export function isMainlineTask(label: string, mainlineLabels?: ReadonlySet<string>): boolean {
   if (!label) return false;
   if (/\[#A\]/i.test(label)) return true;
@@ -178,6 +254,7 @@ export function extractSpiralTaskCandidates(
   if (!snap) return [];
   const seen = new Set<string>();
   const out: SpiralTaskCandidate[] = [];
+  const journalPath = resolveVaultPath(snap.journal, defaultJournalPath);
 
   for (const d of snap.doing || []) {
     if (!d.label || isAutoWorkKey(d.label)) continue;
@@ -187,7 +264,7 @@ export function extractSpiralTaskCandidates(
     out.push({
       label: d.label.trim(),
       main: Boolean(d.main),
-      refPath: snap.journal || defaultJournalPath,
+      refPath: journalPath,
       isDoing: true,
     });
   }
@@ -197,17 +274,23 @@ export function extractSpiralTaskCandidates(
     const key = normalizeTaskKey(row.label);
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    let refPath = snap.journal || defaultJournalPath;
+    let refPath = journalPath;
+    let refLine: number | undefined;
     if (row.ref) {
       const colonIdx = row.ref.indexOf(":");
       if (colonIdx !== -1 && colonIdx < row.ref.length - 1) {
-        refPath = row.ref.slice(colonIdx + 1);
+        const linePart = row.ref.slice(0, colonIdx).trim();
+        if (/^\d+$/.test(linePart)) {
+          refLine = Number(linePart);
+        }
+        refPath = row.ref.slice(colonIdx + 1).trim() || refPath;
       }
     }
     out.push({
       label: row.label.trim(),
       main: /\[#A\]/i.test(row.label),
       refPath,
+      ...(refLine !== undefined ? { refLine } : {}),
       isDoing: false,
     });
     if (out.length >= 6) break;

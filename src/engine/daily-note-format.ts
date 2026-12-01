@@ -8,7 +8,7 @@ export function formatDailyNoteFocusLine(
   const e = formatHHMM(endMs);
   const mins = Math.max(1, Math.round(minutes));
   const cleanLabel = label.trim().replace(/\s+/g, " ");
-  return cleanLabel ? `- 🍅 ${s}–${e} · ${mins}m · ${cleanLabel}` : `- 🍅 ${s}–${e} · ${mins}m`;
+  return cleanLabel ? `- 🍅 ${s}–${e} ${cleanLabel} ${mins}m` : `- 🍅 ${s}–${e} ${mins}m`;
 }
 
 function formatHHMM(ms: number): string {

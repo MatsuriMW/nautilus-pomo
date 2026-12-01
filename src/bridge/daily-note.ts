@@ -1,7 +1,14 @@
 import { TFile, moment, type App } from "obsidian";
+import { getNautilusSpiralApi } from "./nautilus-spiral.ts";
 export { formatDailyNoteFocusLine } from "../engine/daily-note-format.ts";
 
 export function resolveTodayDailyNotePath(app: App, nowMs = Date.now()): string {
+  const spiralApi = getNautilusSpiralApi(app);
+  if (typeof spiralApi?.todayPath === "function") {
+    const spiralPath = String(spiralApi.todayPath() || "").trim();
+    if (spiralPath) return spiralPath;
+  }
+
   const internalPlugins = (app as unknown as {
     internalPlugins?: {
       plugins?: Record<string, { instance?: { options?: { folder?: string; format?: string } } }>;

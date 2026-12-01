@@ -1,13 +1,14 @@
-import { Notice, Plugin, PluginSettingTab, Setting, type App } from "obsidian";
+import { Notice, Plugin, PluginSettingTab, Setting, TFile, type App } from "obsidian";
 import { appendFocusToDailyNote, formatDailyNoteFocusLine } from "./bridge/daily-note.ts";
 import {
   checkMainlineClearReward,
   collectMainlineLabelsFromSnapshot,
   computeSpiralSyncDelta,
   extractSpiralTaskCandidates,
+  findSpiralTaskItem,
   getNautilusSpiralApi,
   importTodayFocus,
-  normalizeTaskKey,
+  spiralWorkKey,
   syncWorkLogBaseline,
   type NautilusSpiralApiLike,
   type SpiralSnapshotLike,
@@ -51,9 +52,12 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
   private floatingPill: PomoFloatingPill | null = null;
   private activeModal: PomoGameModal | null = null;
   private wasSpiralActive = false;
+  private isFreshInstall = false;
 
   async onload(): Promise<void> {
-    this.dataModel = normalizeData(await this.loadData());
+    const rawData = await this.loadData();
+    this.isFreshInstall = rawData == null;
+    this.dataModel = normalizeData(rawData);
     this.timer.updateDurations(this.dataModel.settings.workMinutes, this.dataModel.settings.breakMinutes);
     configureCustomSoundFolder(this.app, this.dataModel.settings.customSoundFolder);
 
@@ -119,7 +123,10 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
     );
 
     this.app.workspace.onLayoutReady(() => {
-      if (this.dataModel.settings.dataSource !== "standalone") {
+      if (this.isFreshInstall && getNautilusSpiralApi(this.app)) {
+        this.dataModel.settings.dataSource = "spiral-all";
+        void this.saveData(this.dataModel).then(() => this.syncSpiralNow(false));
+      } else if (this.dataModel.settings.dataSource !== "standalone") {
         void this.syncSpiralNow(false);
       }
       this.syncFloatingPill();
@@ -191,15 +198,31 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
     const api = getNautilusSpiralApi(this.app);
     if (!api || typeof api.startPomodoro !== "function") return;
     this.cancelLocalBreakIfActive();
-    const taskSpec = candidate
-      ? {
+    let taskSpec: Record<string, unknown> | null = null;
+    if (candidate) {
+      const targetPath = candidate.refPath || (typeof api.todayPath === "function" ? api.todayPath() : "");
+      const file = targetPath ? this.app.vault.getAbstractFileByPath(targetPath) : null;
+      if (file instanceof TFile && typeof api.parseJournal === "function") {
+        try {
+          const content = await this.app.vault.cachedRead(file);
+          const item = findSpiralTaskItem(api.parseJournal(content), candidate.label, candidate.refLine);
+          if (item) {
+            taskSpec = { file, item };
+          }
+        } catch {
+          // fallback to ref below
+        }
+      }
+      if (!taskSpec) {
+        taskSpec = {
           ref: {
-            path: candidate.refPath || (typeof api.todayPath === "function" ? api.todayPath() : ""),
-            key: normalizeTaskKey(candidate.label),
+            path: targetPath,
+            key: spiralWorkKey(candidate.label),
             label: candidate.label,
           },
-        }
-      : null;
+        };
+      }
+    }
     await api.startPomodoro(null, taskSpec);
     this.refreshAllUi();
   }

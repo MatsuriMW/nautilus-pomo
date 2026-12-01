@@ -1,14 +1,16 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createEmptySpiralSyncState } from "../src/types.ts";
+import { createDefaultData, createEmptySpiralSyncState } from "../src/types.ts";
 import {
   checkMainlineClearReward,
   collectMainlineLabelsFromSnapshot,
   computeSpiralSyncDelta,
   extractSpiralTaskCandidates,
+  findSpiralTaskItem,
   importTodayFocus,
   mergeIntervals,
   msSpanToDayMinutes,
+  spiralWorkKey,
   syncWorkLogBaseline,
   type SpiralExternalState,
 } from "../src/bridge/nautilus-spiral.ts";
@@ -309,5 +311,41 @@ describe("Nautilus Spiral bridge", () => {
     });
     assert.equal(clear2.awarded, false);
     assert.equal(clear2.coinsDelta, 0);
+  });
+
+  it("preserves case in spiralWorkKey, strips obsidian:// snap.journal, and matches task items by label & refLine", () => {
+    assert.equal(spiralWorkKey("开通招商Visa卡"), "开通招商Visa卡");
+    assert.equal(spiralWorkKey("[#A] Review PR ← 昨天"), "Review PR");
+
+    const candidates = extractSpiralTaskCandidates(
+      {
+        journal: "obsidian://nautilus-open?vault=test&note=%E6%97%A5%E8%AE%B0%2F2026_12_02.md",
+        doing: [{ label: "Ship Release v2", main: false }],
+        todo: {
+          rows: [{ label: "开通招商Visa卡", ref: "37:日记/2026_12_01.md" }],
+        },
+      },
+      "日记/2026_12_02.md",
+    );
+
+    assert.equal(candidates.length, 2);
+    assert.equal(candidates[0].refPath, "日记/2026_12_02.md");
+    assert.equal(candidates[1].refPath, "日记/2026_12_01.md");
+    assert.equal(candidates[1].refLine, 37);
+
+    const matched = findSpiralTaskItem(
+      [
+        { kind: "task", state: "done", line: 5, label: "开通招商Visa卡" },
+        { kind: "task", state: "open", line: 12, label: "开通招商Visa卡" },
+        { kind: "task", state: "open", line: 36, label: "开通招商Visa卡" },
+      ],
+      "开通招商Visa卡",
+      37,
+    );
+    assert.equal(matched?.line, 36);
+
+    const defaults = createDefaultData();
+    assert.equal(defaults.settings.dataSource, "standalone");
+    assert.equal(defaults.settings.writeToDailyNote, true);
   });
 });

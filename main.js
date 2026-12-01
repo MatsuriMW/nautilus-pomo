@@ -29,42 +29,6 @@ var import_obsidian5 = require("obsidian");
 // src/bridge/daily-note.ts
 var import_obsidian = require("obsidian");
 
-// src/engine/daily-note-format.ts
-function formatDailyNoteFocusLine(startMs, endMs, minutes, label = "") {
-  const s = formatHHMM(startMs);
-  const e = formatHHMM(endMs);
-  const mins = Math.max(1, Math.round(minutes));
-  const cleanLabel = label.trim().replace(/\s+/g, " ");
-  return cleanLabel ? `- 🍅 ${s}–${e} · ${mins}m · ${cleanLabel}` : `- 🍅 ${s}–${e} · ${mins}m`;
-}
-function formatHHMM(ms) {
-  const d = new Date(ms);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${hh}:${mm}`;
-}
-
-// src/bridge/daily-note.ts
-function resolveTodayDailyNotePath(app, nowMs = Date.now()) {
-  const internalPlugins = app.internalPlugins;
-  const opts = internalPlugins?.plugins?.["daily-notes"]?.instance?.options;
-  const folder = String(opts?.folder || "").trim().replace(/\/+$/, "");
-  const fmt = String(opts?.format || "YYYY-MM-DD").trim() || "YYYY-MM-DD";
-  const momentFn = import_obsidian.moment;
-  const fileName = `${momentFn(nowMs).format(fmt)}.md`;
-  return folder ? `${folder}/${fileName}` : fileName;
-}
-async function appendFocusToDailyNote(app, line, nowMs = Date.now()) {
-  const path = resolveTodayDailyNotePath(app, nowMs);
-  const file = app.vault.getAbstractFileByPath(path);
-  if (!(file instanceof import_obsidian.TFile)) {
-    return false;
-  }
-  await app.vault.append(file, `
-${line}`);
-  return true;
-}
-
 // src/bridge/nautilus-spiral.ts
 var MAINLINE_CLEAR_BONUS_COINS = 30;
 var MAINLINE_CLEAR_BONUS_TICKETS = 1;
@@ -82,6 +46,57 @@ function isAutoWorkKey(key) {
 }
 function normalizeTaskKey(label) {
   return String(label || "").replace(/\[#[ABC]\]/gi, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+function spiralWorkKey(label) {
+  return String(label || "").replace(/\[#[ABC]\]\s*/gi, "").replace(/\s*←\s*\S+\s*$/, "").trim();
+}
+function resolveVaultPath(rawPathOrUri, fallback) {
+  const raw = String(rawPathOrUri || "").trim();
+  if (!raw) return fallback;
+  if (raw.startsWith("obsidian://")) {
+    if (fallback) return fallback;
+    const queryIdx = raw.indexOf("?");
+    if (queryIdx !== -1) {
+      const params = new URLSearchParams(raw.slice(queryIdx + 1));
+      const note = params.get("note");
+      if (note) return note.trim();
+    }
+    return "";
+  }
+  return raw;
+}
+function findSpiralTaskItem(items, targetLabel, refLine) {
+  const openTasks = items.filter((item) => item.kind === "task" && item.state !== "done");
+  if (openTasks.length === 0) return null;
+  const targetExact = spiralWorkKey(targetLabel);
+  if (targetExact) {
+    const exactMatches = openTasks.filter((item) => {
+      const raw = item.inheritedFrom != null ? item.inheritedLabel || item.label || "" : item.label || "";
+      return spiralWorkKey(raw) === targetExact;
+    });
+    if (exactMatches.length > 0) {
+      if (refLine != null && exactMatches.length > 1) {
+        const lineHit = exactMatches.find((item) => item.line === refLine || item.line === refLine - 1);
+        if (lineHit) return lineHit;
+      }
+      return exactMatches[0];
+    }
+  }
+  const targetNorm = normalizeTaskKey(targetLabel);
+  if (targetNorm) {
+    const ciMatches = openTasks.filter((item) => {
+      const raw = item.inheritedFrom != null ? item.inheritedLabel || item.label || "" : item.label || "";
+      return normalizeTaskKey(spiralWorkKey(raw)) === targetNorm;
+    });
+    if (ciMatches.length > 0) {
+      if (refLine != null && ciMatches.length > 1) {
+        const lineHit = ciMatches.find((item) => item.line === refLine || item.line === refLine - 1);
+        if (lineHit) return lineHit;
+      }
+      return ciMatches[0];
+    }
+  }
+  return null;
 }
 function isMainlineTask(label, mainlineLabels) {
   if (!label) return false;
@@ -108,6 +123,7 @@ function extractSpiralTaskCandidates(snap, defaultJournalPath = "") {
   if (!snap) return [];
   const seen = /* @__PURE__ */ new Set();
   const out = [];
+  const journalPath = resolveVaultPath(snap.journal, defaultJournalPath);
   for (const d of snap.doing || []) {
     if (!d.label || isAutoWorkKey(d.label)) continue;
     const key = normalizeTaskKey(d.label);
@@ -116,7 +132,7 @@ function extractSpiralTaskCandidates(snap, defaultJournalPath = "") {
     out.push({
       label: d.label.trim(),
       main: Boolean(d.main),
-      refPath: snap.journal || defaultJournalPath,
+      refPath: journalPath,
       isDoing: true
     });
   }
@@ -125,17 +141,23 @@ function extractSpiralTaskCandidates(snap, defaultJournalPath = "") {
     const key = normalizeTaskKey(row.label);
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    let refPath = snap.journal || defaultJournalPath;
+    let refPath = journalPath;
+    let refLine;
     if (row.ref) {
       const colonIdx = row.ref.indexOf(":");
       if (colonIdx !== -1 && colonIdx < row.ref.length - 1) {
-        refPath = row.ref.slice(colonIdx + 1);
+        const linePart = row.ref.slice(0, colonIdx).trim();
+        if (/^\d+$/.test(linePart)) {
+          refLine = Number(linePart);
+        }
+        refPath = row.ref.slice(colonIdx + 1).trim() || refPath;
       }
     }
     out.push({
       label: row.label.trim(),
       main: /\[#A\]/i.test(row.label),
       refPath,
+      ...refLine !== void 0 ? { refLine } : {},
       isDoing: false
     });
     if (out.length >= 6) break;
@@ -576,6 +598,47 @@ function parseDayKeyMs(dayKey) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayKey.trim());
   if (!m) return null;
   return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
+// src/engine/daily-note-format.ts
+function formatDailyNoteFocusLine(startMs, endMs, minutes, label = "") {
+  const s = formatHHMM(startMs);
+  const e = formatHHMM(endMs);
+  const mins = Math.max(1, Math.round(minutes));
+  const cleanLabel = label.trim().replace(/\s+/g, " ");
+  return cleanLabel ? `- 🍅 ${s}–${e} ${cleanLabel} ${mins}m` : `- 🍅 ${s}–${e} ${mins}m`;
+}
+function formatHHMM(ms) {
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+// src/bridge/daily-note.ts
+function resolveTodayDailyNotePath(app, nowMs = Date.now()) {
+  const spiralApi = getNautilusSpiralApi(app);
+  if (typeof spiralApi?.todayPath === "function") {
+    const spiralPath = String(spiralApi.todayPath() || "").trim();
+    if (spiralPath) return spiralPath;
+  }
+  const internalPlugins = app.internalPlugins;
+  const opts = internalPlugins?.plugins?.["daily-notes"]?.instance?.options;
+  const folder = String(opts?.folder || "").trim().replace(/\/+$/, "");
+  const fmt = String(opts?.format || "YYYY-MM-DD").trim() || "YYYY-MM-DD";
+  const momentFn = import_obsidian.moment;
+  const fileName = `${momentFn(nowMs).format(fmt)}.md`;
+  return folder ? `${folder}/${fileName}` : fileName;
+}
+async function appendFocusToDailyNote(app, line, nowMs = Date.now()) {
+  const path = resolveTodayDailyNotePath(app, nowMs);
+  const file = app.vault.getAbstractFileByPath(path);
+  if (!(file instanceof import_obsidian.TFile)) {
+    return false;
+  }
+  await app.vault.append(file, `
+${line}`);
+  return true;
 }
 
 // src/engine/ranks.ts
@@ -1083,7 +1146,7 @@ var MESSAGES = {
     settingFloatingWidget: "Floating mini timer pill",
     settingFloatingWidgetDesc: "Keep a draggable mini timer visible over Obsidian panes.",
     settingWriteDailyNote: "Write completed sessions to Daily Note",
-    settingWriteDailyNoteDesc: "Standalone mode only: append `- 🍅 HH:MM–HH:MM · Xm` to today's existing Daily Note.",
+    settingWriteDailyNoteDesc: "Enabled by default in standalone mode: append `- 🍅 HH:MM–HH:MM Task Xm` to today's existing Daily Note.",
     settingResetData: "Reset save data",
     settingResetDataDesc: "Clear coins, crowns, tickets, and roll/focus history back to zero.",
     btnResetData: "Reset all data",
@@ -1218,7 +1281,7 @@ var MESSAGES = {
     settingFloatingWidget: "悬浮迷你番茄钟",
     settingFloatingWidgetDesc: "在界面角落保留一个可拖动的迷你计时胶囊，防止计时器脱离视线。",
     settingWriteDailyNote: "将完成的专注写回今日日记",
-    settingWriteDailyNoteDesc: "仅独立模式生效：完成一轮后向已存在的今日日记末尾追加 `- 🍅 HH:MM–HH:MM · Xm`。",
+    settingWriteDailyNoteDesc: "独立模式下默认开启：完成一轮后向已存在的今日日记末尾追加 `- 🍅 HH:MM–HH:MM 任务名 Xm`。",
     settingResetData: "重置存档数据",
     settingResetDataDesc: "清空当前硬币、皇冠、骰子券与历史战绩 / 专注记录。",
     btnResetData: "清空全部数据",
@@ -1266,7 +1329,7 @@ function createDefaultData() {
       desktopNotifications: true,
       showRankInStatusBar: true,
       floatingWidget: false,
-      writeToDailyNote: false,
+      writeToDailyNote: true,
       spiralAutoBreak: true,
       spiralMainlineBonus: true
     },
@@ -3172,9 +3235,12 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
     this.floatingPill = null;
     this.activeModal = null;
     this.wasSpiralActive = false;
+    this.isFreshInstall = false;
   }
   async onload() {
-    this.dataModel = normalizeData(await this.loadData());
+    const rawData = await this.loadData();
+    this.isFreshInstall = rawData == null;
+    this.dataModel = normalizeData(rawData);
     this.timer.updateDurations(this.dataModel.settings.workMinutes, this.dataModel.settings.breakMinutes);
     configureCustomSoundFolder(this.app, this.dataModel.settings.customSoundFolder);
     const statusEl = this.addStatusBarItem();
@@ -3233,7 +3299,10 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
       }, 15e3)
     );
     this.app.workspace.onLayoutReady(() => {
-      if (this.dataModel.settings.dataSource !== "standalone") {
+      if (this.isFreshInstall && getNautilusSpiralApi(this.app)) {
+        this.dataModel.settings.dataSource = "spiral-all";
+        void this.saveData(this.dataModel).then(() => this.syncSpiralNow(false));
+      } else if (this.dataModel.settings.dataSource !== "standalone") {
         void this.syncSpiralNow(false);
       }
       this.syncFloatingPill();
@@ -3294,13 +3363,30 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
     const api = getNautilusSpiralApi(this.app);
     if (!api || typeof api.startPomodoro !== "function") return;
     this.cancelLocalBreakIfActive();
-    const taskSpec = candidate ? {
-      ref: {
-        path: candidate.refPath || (typeof api.todayPath === "function" ? api.todayPath() : ""),
-        key: normalizeTaskKey(candidate.label),
-        label: candidate.label
+    let taskSpec = null;
+    if (candidate) {
+      const targetPath = candidate.refPath || (typeof api.todayPath === "function" ? api.todayPath() : "");
+      const file = targetPath ? this.app.vault.getAbstractFileByPath(targetPath) : null;
+      if (file instanceof import_obsidian5.TFile && typeof api.parseJournal === "function") {
+        try {
+          const content = await this.app.vault.cachedRead(file);
+          const item = findSpiralTaskItem(api.parseJournal(content), candidate.label, candidate.refLine);
+          if (item) {
+            taskSpec = { file, item };
+          }
+        } catch {
+        }
       }
-    } : null;
+      if (!taskSpec) {
+        taskSpec = {
+          ref: {
+            path: targetPath,
+            key: spiralWorkKey(candidate.label),
+            label: candidate.label
+          }
+        };
+      }
+    }
     await api.startPomodoro(null, taskSpec);
     this.refreshAllUi();
   }

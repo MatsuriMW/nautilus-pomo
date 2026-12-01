@@ -7,7 +7,7 @@ describe("daily note focus line formatter", () => {
     const s = new Date(2026, 11, 1, 14, 5, 0).getTime();
     const e = new Date(2026, 11, 1, 14, 30, 0).getTime();
 
-    assert.equal(formatDailyNoteFocusLine(s, e, 25), "- 🍅 14:05–14:30 · 25m");
-    assert.equal(formatDailyNoteFocusLine(s, e, 25, "  Draft   proposal "), "- 🍅 14:05–14:30 · 25m · Draft proposal");
+    assert.equal(formatDailyNoteFocusLine(s, e, 25), "- 🍅 14:05–14:30 25m");
+    assert.equal(formatDailyNoteFocusLine(s, e, 25, "  Draft   proposal "), "- 🍅 14:05–14:30 Draft proposal 25m");
   });
 });

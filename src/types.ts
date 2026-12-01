@@ -108,7 +108,7 @@ export function createDefaultData(): PomoGameData {
       desktopNotifications: true,
       showRankInStatusBar: true,
       floatingWidget: false,
-      writeToDailyNote: false,
+      writeToDailyNote: true,
       spiralAutoBreak: true,
       spiralMainlineBonus: true,
     },
