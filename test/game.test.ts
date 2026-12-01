@@ -107,4 +107,25 @@ describe("dice and focus economy", () => {
     assert.equal(data.state.coins, 0);
     assert.equal(data.state.totalDiceNet, -10);
   });
+
+  it("never yields 0 delta for bet=1 on ±0.5x rolls", () => {
+    const data = createDefaultData();
+    data.settings.gameMode = "balanced";
+    data.state.coins = 10;
+    data.state.tickets = 2;
+
+    // rng = 0.55 -> roll 5 (+0.5x), bet 1 => +1
+    const win1 = rollDice(data, 1, { rng: () => 0.55, now: 300 });
+    assert.equal(win1.ok, true);
+    assert.equal(win1.record?.roll, 5);
+    assert.equal(win1.record?.appliedDelta, 1);
+    assert.equal(data.state.coins, 11);
+
+    // rng = 0.4 -> roll 4 (-0.5x), bet 1 => -1
+    const loss1 = rollDice(data, 1, { rng: () => 0.4, now: 400 });
+    assert.equal(loss1.ok, true);
+    assert.equal(loss1.record?.roll, 4);
+    assert.equal(loss1.record?.appliedDelta, -1);
+    assert.equal(data.state.coins, 10);
+  });
 });

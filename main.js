@@ -242,6 +242,25 @@ function importTodayFocus(input) {
     }
   };
 }
+function syncWorkLogBaseline(state, dayCutoffHour, syncState) {
+  const src = state || {};
+  const syncedDayMinutes = { ...syncState.syncedDayMinutes || {} };
+  const syncedNonPomoMinutes = { ...syncState.syncedNonPomoMinutes || {} };
+  snapshotDayTotals(
+    src.workLog || {},
+    src.pomodoroHistory || {},
+    src.pomodoroInterrupted || {},
+    dayCutoffHour,
+    syncedDayMinutes,
+    syncedNonPomoMinutes
+  );
+  return {
+    ...syncState,
+    baselineInitialized: true,
+    syncedDayMinutes,
+    syncedNonPomoMinutes
+  };
+}
 function collectHumanWorkIntervals(dayWork) {
   if (!dayWork || typeof dayWork !== "object") return [];
   const out = [];
@@ -458,7 +477,7 @@ function rollDice(data, betInput, opts = {}) {
   const rawRoll = Math.floor(rng() * 8) + 1;
   const roll = Math.min(8, Math.max(1, rawRoll));
   const multiplier = DICE_MULTIPLIERS[roll];
-  const rawDelta = Math.trunc(bet * multiplier);
+  const rawDelta = Math.sign(multiplier) * Math.max(1, Math.trunc(Math.abs(bet * multiplier)));
   const coinsBefore = data.state.coins;
   const coinsAfter = Math.max(0, coinsBefore + rawDelta);
   const appliedDelta = coinsAfter - coinsBefore;
@@ -627,6 +646,7 @@ var MESSAGES = {
     totalLabel: "Total",
     progressToNext: "Progress to next",
     maxRankReached: "Max rank reached — ready to prestige!",
+    prestigeTeaser: "Reach {rank} (8,500 coins) to unlock Prestige 👑",
     prestigeBtn: "Prestige for a Crown 👑",
     prestigedNotice: "Prestiged! Earned Crown #{crowns}.",
     rollTheDice: "Roll the Dice",
@@ -659,8 +679,8 @@ var MESSAGES = {
     pomoWorkDoneNotice: "Focus complete! +{coins} coins",
     pomoBreakDoneNotice: "Break finished! Ready to focus.",
     partialWorkNotice: "Partial focus logged: +{coins} coins",
-    statusTooltip: "Left: Start/Pause · Right: Work/Break · Shift+Click: Reset · Cmd/Ctrl+Click: Game",
-    statusTooltipSpiral: "Synced with Nautilus Spiral · Left: Start/Stop · Cmd/Ctrl+Click: Game",
+    statusTooltip: "Click timer: Start/Pause · Click coins: Open Game · Right-click: Work/Break · Shift+Click: Reset",
+    statusTooltipSpiral: "Synced with Nautilus Spiral · Click timer: Start/Stop · Click coins: Open Game",
     settingsTitle: "Nautilus Pomo Settings",
     settingDataSource: "Focus data source",
     settingDataSourceDesc: "Standalone uses the built-in timer. Spiral modes read Nautilus Spiral focus data read-only.",
@@ -713,6 +733,7 @@ var MESSAGES = {
     totalLabel: "总计",
     progressToNext: "距下一星级",
     maxRankReached: "已达最高段位，可转生领取皇冠！",
+    prestigeTeaser: "达到 {rank}（8,500 硬币）解锁转生 👑",
     prestigeBtn: "转生领取皇冠 👑",
     prestigedNotice: "转生成功！已获得第 {crowns} 枚皇冠。",
     rollTheDice: "掷骰博弈",
@@ -745,8 +766,8 @@ var MESSAGES = {
     pomoWorkDoneNotice: "专注完成！+{coins} 硬币",
     pomoBreakDoneNotice: "休息结束，准备开始下一轮专注。",
     partialWorkNotice: "已记录中途专注：+{coins} 硬币",
-    statusTooltip: "左键：开始/暂停 · 右键：切工作/休息 · Shift+点击：重置 · Cmd/Ctrl+点击：打开面板",
-    statusTooltipSpiral: "已联动螺旋日程 · 左键：开始/停止 · Cmd/Ctrl+点击：打开面板",
+    statusTooltip: "点击计时：开始/暂停 · 点击硬币：打开面板 · 右键：切工作/休息 · Shift+点击：重置",
+    statusTooltipSpiral: "已联动螺旋日程 · 点击计时：开始/停止 · 点击硬币：打开面板",
     settingsTitle: "Nautilus Pomo 设置",
     settingDataSource: "专注数据源",
     settingDataSourceDesc: "独立模式使用内置计时器；螺旋模式以只读方式同步螺旋日程的专注数据。",
@@ -1229,6 +1250,14 @@ var PomoGameModal = class extends import_obsidian2.Modal {
           this.render();
         }
       });
+    } else {
+      const ladder2 = getRankLadder(data.settings.rankTheme);
+      const topStep = ladder2[ladder2.length - 1];
+      const topName = useZh ? topStep.zhTierName : topStep.tierName;
+      achCard.createDiv({
+        cls: "np-prestige-teaser",
+        text: tr("prestigeTeaser", { rank: topName })
+      });
     }
     const diceCard = root.createDiv({ cls: "np-card" });
     const diceTop = diceCard.createDiv({ cls: "np-card-head-row" });
@@ -1453,8 +1482,18 @@ var PomoStatusBar = class {
     this.rootEl.appendChild(svg);
     this.timeEl = this.rootEl.createSpan({ cls: "np-status-time", text: "25:00" });
     this.rootEl.createSpan({ cls: "np-status-sep", text: "·" });
-    this.coinEl = this.rootEl.createSpan({ cls: "np-status-coins", text: "🪙 0" });
-    this.rankEl = this.rootEl.createSpan({ cls: "np-status-rank", text: "" });
+    const metaGroup = this.rootEl.createSpan({ cls: "np-status-meta" });
+    this.coinEl = metaGroup.createSpan({ cls: "np-status-coins", text: "🪙 0" });
+    this.rankEl = metaGroup.createSpan({ cls: "np-status-rank", text: "" });
+    metaGroup.addEventListener("click", (evt) => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      if (evt.shiftKey) {
+        handlers.onReset();
+      } else {
+        handlers.onOpenModal();
+      }
+    });
     this.rootEl.addEventListener("click", (evt) => {
       evt.preventDefault();
       if (evt.metaKey || evt.ctrlKey) {
@@ -1467,7 +1506,11 @@ var PomoStatusBar = class {
     });
     this.rootEl.addEventListener("contextmenu", (evt) => {
       evt.preventDefault();
-      handlers.onSwitchPhase();
+      if (evt.ctrlKey || evt.metaKey) {
+        handlers.onOpenModal();
+      } else {
+        handlers.onSwitchPhase();
+      }
     });
   }
   update(data, view) {
@@ -1505,6 +1548,7 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
     this.timer = new PomodoroTimer(25, 5);
     this.statusBar = null;
     this.activeModal = null;
+    this.wasSpiralActive = false;
   }
   async onload() {
     this.dataModel = normalizeData(await this.loadData());
@@ -1516,7 +1560,7 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
       onReset: () => this.resetTimer(),
       onOpenModal: () => this.openGameModal()
     });
-    this.addRibbonIcon("dice", tr("pluginName"), () => this.openGameModal());
+    this.addRibbonIcon("dices", tr("pluginName"), () => this.openGameModal());
     this.addCommand({
       id: "open-nautilus-pomo",
       name: tr("cmdOpenModal"),
@@ -1600,7 +1644,8 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
           progress
         };
       }
-      const totalMs = this.dataModel.settings.workMinutes * 6e4;
+      const spiralMins = resolveSpiralIdleMinutes(api, this.dataModel.settings.workMinutes);
+      const totalMs = spiralMins * 6e4;
       return {
         phase: "work",
         status: "idle",
@@ -1759,6 +1804,7 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
   }
   onTick() {
     if (!this.isSpiralLinked()) {
+      this.wasSpiralActive = false;
       const done = this.timer.tick(Date.now());
       if (done) {
         playCompleteSound(this.dataModel.settings.soundEnabled);
@@ -1774,6 +1820,13 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
           new import_obsidian3.Notice(tr("pomoBreakDoneNotice"), 5e3);
         }
       }
+    } else {
+      const api = getNautilusSpiralApi(this.app);
+      const active = Boolean(api?.getPomodoroSummary?.(Date.now()));
+      if (this.wasSpiralActive && !active) {
+        void this.syncSpiralNow(true);
+      }
+      this.wasSpiralActive = active;
     }
     this.refreshStatusBar();
   }
@@ -1793,6 +1846,21 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
     this.activeModal?.refreshView();
   }
 };
+function resolveSpiralIdleMinutes(api, fallback) {
+  try {
+    const pomo = api.getState?.()?.pomodoro;
+    if (pomo && typeof pomo === "object") {
+      if (pomo.preset === "15") return 15;
+      if (pomo.preset === "custom") {
+        const cm = Number(pomo.customMinutes);
+        if (Number.isFinite(cm) && cm >= 1) return Math.min(240, Math.round(cm));
+      }
+      if (pomo.preset === "25") return 25;
+    }
+  } catch {
+  }
+  return fallback;
+}
 function resolveSpiralDayCutoff(api) {
   try {
     if (typeof api.dayCutoff === "function") {
@@ -1833,9 +1901,21 @@ var NautilusPomoSettingTab = class extends import_obsidian3.PluginSettingTab {
     containerEl.createEl("h2", { text: tr("settingsTitle") });
     new import_obsidian3.Setting(containerEl).setName(tr("settingDataSource")).setDesc(tr("settingDataSourceDesc")).addDropdown(
       (dd) => dd.addOption("standalone", tr("optStandalone")).addOption("spiral-pomodoro", tr("optSpiralPomo")).addOption("spiral-all", tr("optSpiralAll")).setValue(data.settings.dataSource).onChange(async (val) => {
-        data.settings.dataSource = val;
+        const prev = data.settings.dataSource;
+        const next = val;
+        data.settings.dataSource = next;
+        if (prev === "spiral-pomodoro" && next === "spiral-all" && data.state.spiralSync.baselineInitialized) {
+          const api = getNautilusSpiralApi(this.app);
+          if (api) {
+            data.state.spiralSync = syncWorkLogBaseline(
+              api.getState?.(),
+              resolveSpiralDayCutoff(api),
+              data.state.spiralSync
+            );
+          }
+        }
         await this.plugin.saveAndRefresh();
-        if (val !== "standalone") {
+        if (next !== "standalone") {
           await this.plugin.syncSpiralNow(false);
         }
         this.display();
@@ -1862,13 +1942,21 @@ var NautilusPomoSettingTab = class extends import_obsidian3.PluginSettingTab {
     );
     new import_obsidian3.Setting(containerEl).setName(tr("settingWorkMin")).addText(
       (txt) => txt.setValue(String(data.settings.workMinutes)).onChange(async (val) => {
-        const n = Math.min(240, Math.max(1, Math.round(Number(val) || 25)));
+        const trimmed = val.trim();
+        if (!/^\d+$/.test(trimmed)) return;
+        const parsed = Number(trimmed);
+        if (!Number.isFinite(parsed) || parsed < 1) return;
+        const n = Math.min(240, Math.round(parsed));
         await this.plugin.updateDurations(n, data.settings.breakMinutes);
       })
     );
     new import_obsidian3.Setting(containerEl).setName(tr("settingBreakMin")).addText(
       (txt) => txt.setValue(String(data.settings.breakMinutes)).onChange(async (val) => {
-        const n = Math.min(120, Math.max(1, Math.round(Number(val) || 5)));
+        const trimmed = val.trim();
+        if (!/^\d+$/.test(trimmed)) return;
+        const parsed = Number(trimmed);
+        if (!Number.isFinite(parsed) || parsed < 1) return;
+        const n = Math.min(120, Math.round(parsed));
         await this.plugin.updateDurations(data.settings.workMinutes, n);
       })
     );

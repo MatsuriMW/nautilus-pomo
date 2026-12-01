@@ -27,6 +27,10 @@ export interface SpiralInterruptedEntry {
 
 export interface SpiralExternalState {
   workLog?: Record<string, Record<string, Array<[number, number | null]>>>;
+  pomodoro?: {
+    preset?: string;
+    customMinutes?: number;
+  };
   pomodoroHistory?: Record<string, SpiralPomodoroEntry[]>;
   pomodoroInterrupted?: Record<string, SpiralInterruptedEntry[]>;
 }
@@ -312,6 +316,30 @@ export function importTodayFocus(
       },
       ticketBucketMinutes: res.nextSyncState.ticketBucketMinutes,
     },
+  };
+}
+
+export function syncWorkLogBaseline(
+  state: SpiralExternalState | null | undefined,
+  dayCutoffHour: number,
+  syncState: SpiralSyncState,
+): SpiralSyncState {
+  const src = state || {};
+  const syncedDayMinutes: Record<string, number> = { ...(syncState.syncedDayMinutes || {}) };
+  const syncedNonPomoMinutes: Record<string, number> = { ...(syncState.syncedNonPomoMinutes || {}) };
+  snapshotDayTotals(
+    src.workLog || {},
+    src.pomodoroHistory || {},
+    src.pomodoroInterrupted || {},
+    dayCutoffHour,
+    syncedDayMinutes,
+    syncedNonPomoMinutes,
+  );
+  return {
+    ...syncState,
+    baselineInitialized: true,
+    syncedDayMinutes,
+    syncedNonPomoMinutes,
   };
 }
 

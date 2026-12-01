@@ -3,6 +3,7 @@ import {
   computeSpiralSyncDelta,
   getNautilusSpiralApi,
   importTodayFocus,
+  syncWorkLogBaseline,
   type NautilusSpiralApiLike,
 } from "./bridge/nautilus-spiral.ts";
 import { awardFocus } from "./engine/game.ts";
@@ -25,6 +26,7 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
   private timer = new PomodoroTimer(25, 5);
   private statusBar: PomoStatusBar | null = null;
   private activeModal: PomoGameModal | null = null;
+  private wasSpiralActive = false;
 
   async onload(): Promise<void> {
     this.dataModel = normalizeData(await this.loadData());
@@ -38,7 +40,7 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       onOpenModal: () => this.openGameModal(),
     });
 
-    this.addRibbonIcon("dice", tr("pluginName"), () => this.openGameModal());
+    this.addRibbonIcon("dices", tr("pluginName"), () => this.openGameModal());
 
     this.addCommand({
       id: "open-nautilus-pomo",
@@ -136,7 +138,8 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
           progress,
         };
       }
-      const totalMs = this.dataModel.settings.workMinutes * 60_000;
+      const spiralMins = resolveSpiralIdleMinutes(api, this.dataModel.settings.workMinutes);
+      const totalMs = spiralMins * 60_000;
       return {
         phase: "work",
         status: "idle",
@@ -313,6 +316,7 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
 
   private onTick(): void {
     if (!this.isSpiralLinked()) {
+      this.wasSpiralActive = false;
       const done = this.timer.tick(Date.now());
       if (done) {
         playCompleteSound(this.dataModel.settings.soundEnabled);
@@ -328,6 +332,13 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
           new Notice(tr("pomoBreakDoneNotice"), 5000);
         }
       }
+    } else {
+      const api = getNautilusSpiralApi(this.app);
+      const active = Boolean(api?.getPomodoroSummary?.(Date.now()));
+      if (this.wasSpiralActive && !active) {
+        void this.syncSpiralNow(true);
+      }
+      this.wasSpiralActive = active;
     }
 
     this.refreshStatusBar();
@@ -349,6 +360,23 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
     this.refreshStatusBar();
     this.activeModal?.refreshView();
   }
+}
+
+function resolveSpiralIdleMinutes(api: NautilusSpiralApiLike, fallback: number): number {
+  try {
+    const pomo = api.getState?.()?.pomodoro;
+    if (pomo && typeof pomo === "object") {
+      if (pomo.preset === "15") return 15;
+      if (pomo.preset === "custom") {
+        const cm = Number(pomo.customMinutes);
+        if (Number.isFinite(cm) && cm >= 1) return Math.min(240, Math.round(cm));
+      }
+      if (pomo.preset === "25") return 25;
+    }
+  } catch {
+    // fallback
+  }
+  return fallback;
 }
 
 function resolveSpiralDayCutoff(api: NautilusSpiralApiLike): number {
@@ -409,9 +437,21 @@ class NautilusPomoSettingTab extends PluginSettingTab {
           .addOption("spiral-all", tr("optSpiralAll"))
           .setValue(data.settings.dataSource)
           .onChange(async (val) => {
-            data.settings.dataSource = val as DataSourceMode;
+            const prev = data.settings.dataSource;
+            const next = val as DataSourceMode;
+            data.settings.dataSource = next;
+            if (prev === "spiral-pomodoro" && next === "spiral-all" && data.state.spiralSync.baselineInitialized) {
+              const api = getNautilusSpiralApi(this.app);
+              if (api) {
+                data.state.spiralSync = syncWorkLogBaseline(
+                  api.getState?.(),
+                  resolveSpiralDayCutoff(api),
+                  data.state.spiralSync,
+                );
+              }
+            }
             await this.plugin.saveAndRefresh();
-            if (val !== "standalone") {
+            if (next !== "standalone") {
               await this.plugin.syncSpiralNow(false);
             }
             this.display();
@@ -463,7 +503,11 @@ class NautilusPomoSettingTab extends PluginSettingTab {
         txt
           .setValue(String(data.settings.workMinutes))
           .onChange(async (val) => {
-            const n = Math.min(240, Math.max(1, Math.round(Number(val) || 25)));
+            const trimmed = val.trim();
+            if (!/^\d+$/.test(trimmed)) return;
+            const parsed = Number(trimmed);
+            if (!Number.isFinite(parsed) || parsed < 1) return;
+            const n = Math.min(240, Math.round(parsed));
             await this.plugin.updateDurations(n, data.settings.breakMinutes);
           }),
       );
@@ -474,7 +518,11 @@ class NautilusPomoSettingTab extends PluginSettingTab {
         txt
           .setValue(String(data.settings.breakMinutes))
           .onChange(async (val) => {
-            const n = Math.min(120, Math.max(1, Math.round(Number(val) || 5)));
+            const trimmed = val.trim();
+            if (!/^\d+$/.test(trimmed)) return;
+            const parsed = Number(trimmed);
+            if (!Number.isFinite(parsed) || parsed < 1) return;
+            const n = Math.min(120, Math.round(parsed));
             await this.plugin.updateDurations(data.settings.workMinutes, n);
           }),
       );

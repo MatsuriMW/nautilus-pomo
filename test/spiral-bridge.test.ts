@@ -6,6 +6,8 @@ import {
   importTodayFocus,
   mergeIntervals,
   msSpanToDayMinutes,
+  syncWorkLogBaseline,
+  type SpiralExternalState,
 } from "../src/bridge/nautilus-spiral.ts";
 
 describe("Nautilus Spiral bridge", () => {
@@ -162,5 +164,76 @@ describe("Nautilus Spiral bridge", () => {
     });
     assert.equal(imported.coinsDelta, 25);
     assert.equal(imported.ticketsDelta, 1);
+  });
+
+  it("snapshots existing workLog when switching from spiral-pomodoro to spiral-all", () => {
+    const startMs = new Date(2026, 11, 1, 9, 0, 0).getTime();
+    const endMs = startMs + 25 * 60_000;
+
+    // While running in spiral-pomodoro, user logged a pomodoro and a separate workLog task
+    const stateBeforeSwitch: SpiralExternalState = {
+      pomodoroHistory: {
+        "2026-12-01": [{ start: startMs, end: endMs, minutes: 25 }],
+      },
+      workLog: {
+        "2026-12-01": {
+          "existing-task": [[600, 640]],
+        },
+      },
+    };
+
+    const base = computeSpiralSyncDelta({
+      mode: "spiral-pomodoro",
+      state: stateBeforeSwitch,
+      dayCutoffHour: 0,
+      workMinutes: 25,
+      syncState: createEmptySpiralSyncState(),
+      initializeBaselineOnly: true,
+      todayKey: "2026-12-01",
+    });
+
+    // Later while still in spiral-pomodoro, user logs another workLog task
+    const stateAtSwitch: SpiralExternalState = {
+      ...stateBeforeSwitch,
+      workLog: {
+        "2026-12-01": {
+          "existing-task": [[600, 640]],
+          "logged-while-pomo-mode": [[700, 750]],
+        },
+      },
+    };
+
+    // Snapshot before switching to spiral-all
+    const snapped = syncWorkLogBaseline(stateAtSwitch, 0, base.nextSyncState);
+    const immediateSwitchSync = computeSpiralSyncDelta({
+      mode: "spiral-all",
+      state: stateAtSwitch,
+      dayCutoffHour: 0,
+      workMinutes: 25,
+      syncState: snapped,
+      todayKey: "2026-12-01",
+    });
+    assert.equal(immediateSwitchSync.coinsDelta, 0);
+
+    // Newly added workLog afterward DOES mint accurately
+    const afterNewWork = computeSpiralSyncDelta({
+      mode: "spiral-all",
+      state: {
+        ...stateAtSwitch,
+        workLog: {
+          "2026-12-01": {
+            "existing-task": [[600, 640]],
+            "logged-while-pomo-mode": [[700, 750]],
+            "new-task": [[800, 830]],
+          },
+        },
+      },
+      dayCutoffHour: 0,
+      workMinutes: 25,
+      syncState: immediateSwitchSync.nextSyncState,
+      todayKey: "2026-12-01",
+    });
+    assert.equal(afterNewWork.coinsDelta, 30);
+    assert.equal(afterNewWork.ticketsDelta, 1);
   });
 });

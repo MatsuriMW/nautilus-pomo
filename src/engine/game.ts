@@ -81,7 +81,7 @@ export function rollDice(
   const rawRoll = Math.floor(rng() * 8) + 1;
   const roll = Math.min(8, Math.max(1, rawRoll));
   const multiplier = DICE_MULTIPLIERS[roll];
-  const rawDelta = Math.trunc(bet * multiplier);
+  const rawDelta = Math.sign(multiplier) * Math.max(1, Math.trunc(Math.abs(bet * multiplier)));
   const coinsBefore = data.state.coins;
   const coinsAfter = Math.max(0, coinsBefore + rawDelta);
   const appliedDelta = coinsAfter - coinsBefore;

@@ -202,6 +202,14 @@ export class PomoGameModal extends Modal {
           this.render();
         }
       });
+    } else {
+      const ladder = getRankLadder(data.settings.rankTheme);
+      const topStep = ladder[ladder.length - 1];
+      const topName = useZh ? topStep.zhTierName : topStep.tierName;
+      achCard.createDiv({
+        cls: "np-prestige-teaser",
+        text: tr("prestigeTeaser", { rank: topName }),
+      });
     }
 
     // Card 3: Roll the Dice

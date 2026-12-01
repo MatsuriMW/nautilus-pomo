@@ -63,6 +63,18 @@
   font-size: var(--font-ui-smaller);
 }
 
+.np-status-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 4px;
+  border-radius: var(--radius-s);
+}
+
+.np-status-meta:hover {
+  background-color: var(--background-modifier-active-hover);
+}
+
 /* Modal */
 .np-game-modal .modal-content {
   padding-top: 8px;
@@ -231,6 +243,12 @@
   display: flex;
   justify-content: flex-end;
   margin-top: 10px;
+}
+
+.np-prestige-teaser {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 
 .np-btn {

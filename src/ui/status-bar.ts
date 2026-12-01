@@ -58,8 +58,19 @@ export class PomoStatusBar {
 
     this.timeEl = this.rootEl.createSpan({ cls: "np-status-time", text: "25:00" });
     this.rootEl.createSpan({ cls: "np-status-sep", text: "·" });
-    this.coinEl = this.rootEl.createSpan({ cls: "np-status-coins", text: "🪙 0" });
-    this.rankEl = this.rootEl.createSpan({ cls: "np-status-rank", text: "" });
+    const metaGroup = this.rootEl.createSpan({ cls: "np-status-meta" });
+    this.coinEl = metaGroup.createSpan({ cls: "np-status-coins", text: "🪙 0" });
+    this.rankEl = metaGroup.createSpan({ cls: "np-status-rank", text: "" });
+
+    metaGroup.addEventListener("click", (evt: MouseEvent) => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      if (evt.shiftKey) {
+        handlers.onReset();
+      } else {
+        handlers.onOpenModal();
+      }
+    });
 
     this.rootEl.addEventListener("click", (evt: MouseEvent) => {
       evt.preventDefault();
@@ -74,7 +85,11 @@ export class PomoStatusBar {
 
     this.rootEl.addEventListener("contextmenu", (evt: MouseEvent) => {
       evt.preventDefault();
-      handlers.onSwitchPhase();
+      if (evt.ctrlKey || evt.metaKey) {
+        handlers.onOpenModal();
+      } else {
+        handlers.onSwitchPhase();
+      }
     });
   }
 
