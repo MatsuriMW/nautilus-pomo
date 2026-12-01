@@ -1,13 +1,20 @@
 import { Notice, Plugin, PluginSettingTab, Setting, type App } from "obsidian";
 import { appendFocusToDailyNote, formatDailyNoteFocusLine } from "./bridge/daily-note.ts";
 import {
+  checkMainlineClearReward,
+  collectMainlineLabelsFromSnapshot,
   computeSpiralSyncDelta,
+  extractSpiralTaskCandidates,
   getNautilusSpiralApi,
   importTodayFocus,
+  normalizeTaskKey,
   syncWorkLogBaseline,
   type NautilusSpiralApiLike,
+  type SpiralSnapshotLike,
+  type SpiralTaskCandidate,
 } from "./bridge/nautilus-spiral.ts";
 import { awardFocus, recordFocusSession } from "./engine/game.ts";
+import { resolveRank } from "./engine/ranks.ts";
 import { PomodoroTimer, type TimerSnapshot } from "./engine/timer.ts";
 import { tr } from "./i18n.ts";
 import {
@@ -17,6 +24,7 @@ import {
   type GameMode,
   type PomoGameData,
   type RankThemeId,
+  type SoundProfile,
 } from "./types.ts";
 import { PomoFloatingPill } from "./ui/floating-pill.ts";
 import { PomoGameModal, type GameModalHost } from "./ui/game-modal.ts";
@@ -24,7 +32,16 @@ import {
   requestDesktopNotificationPermissionIfNeeded,
   sendDesktopNotification,
 } from "./ui/notify.ts";
-import { playCompleteSound } from "./ui/sound.ts";
+import {
+  configureCustomSoundFolder,
+  playCoinSound,
+  playCompleteSound,
+  playStarUpSound,
+  playStartSound,
+  playStopSound,
+  playTierUpSound,
+  type SoundOptions,
+} from "./ui/sound.ts";
 import { PomoStatusBar } from "./ui/status-bar.ts";
 
 export default class NautilusPomoPlugin extends Plugin implements GameModalHost {
@@ -38,6 +55,7 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
   async onload(): Promise<void> {
     this.dataModel = normalizeData(await this.loadData());
     this.timer.updateDurations(this.dataModel.settings.workMinutes, this.dataModel.settings.breakMinutes);
+    configureCustomSoundFolder(this.app, this.dataModel.settings.customSoundFolder);
 
     const statusEl = this.addStatusBarItem();
     this.statusBar = new PomoStatusBar(statusEl, {
@@ -86,14 +104,12 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
 
     this.addSettingTab(new NautilusPomoSettingTab(this.app, this));
 
-    // 1-second timer & UI tick
     this.registerInterval(
       window.setInterval(() => {
         this.onTick();
       }, 1000),
     );
 
-    // 15-second Spiral sync polling when linked
     this.registerInterval(
       window.setInterval(() => {
         if (this.dataModel.settings.dataSource !== "standalone") {
@@ -129,6 +145,19 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
     return this.dataModel;
   }
 
+  getSoundOptions(): SoundOptions {
+    return {
+      enabled: this.dataModel.settings.soundEnabled,
+      volume: this.dataModel.settings.soundVolume,
+      profile: this.dataModel.settings.soundProfile,
+    };
+  }
+
+  getDayCutoffHour(): number {
+    const api = this.isSpiralLinked() ? getNautilusSpiralApi(this.app) : null;
+    return api ? resolveSpiralDayCutoff(api) : 0;
+  }
+
   async saveAndRefresh(): Promise<void> {
     await this.saveData(this.dataModel);
     this.refreshAllUi();
@@ -148,6 +177,38 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       return summary?.label || "";
     }
     return this.dataModel.state.currentTaskLabel || "";
+  }
+
+  async getSpiralTaskCandidates(): Promise<SpiralTaskCandidate[]> {
+    const api = this.isSpiralLinked() ? getNautilusSpiralApi(this.app) : null;
+    if (!api || typeof api.snapshot !== "function") return [];
+    const snap = await api.snapshot();
+    const defaultPath = typeof api.todayPath === "function" ? api.todayPath() : "";
+    return extractSpiralTaskCandidates(snap, defaultPath);
+  }
+
+  async startSpiralWithCandidate(candidate: SpiralTaskCandidate | null): Promise<void> {
+    const api = getNautilusSpiralApi(this.app);
+    if (!api || typeof api.startPomodoro !== "function") return;
+    this.cancelLocalBreakIfActive();
+    const taskSpec = candidate
+      ? {
+          ref: {
+            path: candidate.refPath || (typeof api.todayPath === "function" ? api.todayPath() : ""),
+            key: normalizeTaskKey(candidate.label),
+            label: candidate.label,
+          },
+        }
+      : null;
+    await api.startPomodoro(null, taskSpec);
+    this.refreshAllUi();
+  }
+
+  async openSpiralTodayJournal(): Promise<void> {
+    const api = getNautilusSpiralApi(this.app);
+    if (api && typeof api.openToday === "function") {
+      await api.openToday(true);
+    }
   }
 
   async toggleFloatingWidget(): Promise<void> {
@@ -198,6 +259,13 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
           progress,
         };
       }
+
+      // If local auto-break countdown is running after a Spiral Pomodoro, expose it cleanly
+      const localSnap = this.timer.getSnapshot(Date.now());
+      if (localSnap.phase === "break" && localSnap.status !== "idle") {
+        return localSnap;
+      }
+
       const spiralMins = resolveSpiralIdleMinutes(api, this.dataModel.settings.workMinutes);
       const totalMs = spiralMins * 60_000;
       return {
@@ -219,7 +287,18 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
         void api.stopPomodoro(false, { ask: true }).then(() => {
           void this.syncSpiralNow(false);
         });
-      } else if (!active && typeof api.startPomodoro === "function") {
+        return;
+      }
+
+      const localSnap = this.timer.getSnapshot(Date.now());
+      if (localSnap.phase === "break" && localSnap.status !== "idle") {
+        this.timer.toggleStartPause(Date.now());
+        this.refreshAllUi();
+        return;
+      }
+
+      if (!active && typeof api.startPomodoro === "function") {
+        this.cancelLocalBreakIfActive();
         void api.startPomodoro(null, null).then(() => this.refreshAllUi());
       }
       return;
@@ -227,16 +306,27 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
 
     const nextStatus = this.timer.toggleStartPause(Date.now());
     if (nextStatus === "running") {
+      playStartSound(this.getSoundOptions());
       requestDesktopNotificationPermissionIfNeeded(this.dataModel.settings.desktopNotifications);
+    } else {
+      playStopSound(this.getSoundOptions());
     }
     this.refreshAllUi();
   }
 
   switchPhase(): void {
     if (this.isSpiralLinked()) {
+      const localSnap = this.timer.getSnapshot(Date.now());
+      if (localSnap.phase === "break" && localSnap.status !== "idle") {
+        this.cancelLocalBreakIfActive();
+        this.refreshAllUi();
+        return;
+      }
       this.openGameModal();
       return;
     }
+
+    const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
     const partial = this.timer.switchPhase(Date.now());
     if (partial && partial.elapsedMinutes >= 1) {
       const gained = awardFocus(this.dataModel, {
@@ -244,6 +334,8 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
         completedSession: false,
       });
       if (gained > 0) {
+        const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+        this.playFocusOrRankCue(rankBefore, rankAfter, true);
         new Notice(tr("partialWorkNotice", { coins: gained }));
         void this.saveData(this.dataModel);
       }
@@ -252,7 +344,16 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
   }
 
   resetTimer(): void {
-    if (this.isSpiralLinked()) return;
+    if (this.isSpiralLinked()) {
+      const localSnap = this.timer.getSnapshot(Date.now());
+      if (localSnap.phase === "break" && localSnap.status !== "idle") {
+        this.cancelLocalBreakIfActive();
+        this.refreshAllUi();
+      }
+      return;
+    }
+
+    const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
     const partial = this.timer.reset(Date.now());
     if (partial && partial.elapsedMinutes >= 1) {
       const gained = awardFocus(this.dataModel, {
@@ -260,6 +361,8 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
         completedSession: false,
       });
       if (gained > 0) {
+        const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+        this.playFocusOrRankCue(rankBefore, rankAfter, true);
         new Notice(tr("partialWorkNotice", { coins: gained }));
         void this.saveData(this.dataModel);
       }
@@ -290,7 +393,7 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
     modal.open();
   }
 
-  async syncSpiralNow(showNotice = false): Promise<number> {
+  async syncSpiralNow(showNotice = false, opts: { fromPomodoroCompletion?: boolean } = {}): Promise<number> {
     if (this.dataModel.settings.dataSource === "standalone") return 0;
     const api = getNautilusSpiralApi(this.app);
     if (!api) return 0;
@@ -301,6 +404,16 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
     const todayKey = resolveSpiralTodayKey(api);
     const needBaseline = !this.dataModel.state.spiralSync.baselineInitialized;
 
+    let snap: SpiralSnapshotLike | null = null;
+    if (typeof api.snapshot === "function") {
+      try {
+        snap = await api.snapshot();
+      } catch {
+        snap = null;
+      }
+    }
+    const mainlineLabels = collectMainlineLabelsFromSnapshot(snap);
+
     const delta = computeSpiralSyncDelta({
       mode,
       state,
@@ -309,29 +422,93 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       syncState: this.dataModel.state.spiralSync,
       initializeBaselineOnly: needBaseline,
       todayKey,
+      mainlineLabels,
+      mainlineBonusEnabled: this.dataModel.settings.spiralMainlineBonus,
     });
 
     this.dataModel.state.spiralSync = delta.nextSyncState;
 
-    if (delta.coinsDelta > 0 || delta.ticketsDelta > 0 || delta.sessionsDelta > 0) {
-      this.dataModel.state.coins += delta.coinsDelta;
-      this.dataModel.state.totalFocusCoins += delta.coinsDelta;
+    const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+    let totalAddedCoins = delta.coinsDelta;
+    let totalAddedTickets = delta.ticketsDelta;
+
+    // Check daily [#A] Mainline Clear Chest
+    const clearReward = checkMainlineClearReward({
+      todayKey,
+      mainSummary: snap?.main,
+      syncState: this.dataModel.state.spiralSync,
+      enabled: !needBaseline && this.dataModel.settings.spiralMainlineBonus,
+    });
+    if (clearReward.awarded) {
+      this.dataModel.state.spiralSync = clearReward.nextSyncState;
+      totalAddedCoins += clearReward.coinsDelta;
+      totalAddedTickets += clearReward.ticketsDelta;
+      recordFocusSession(this.dataModel, {
+        minutes: 0,
+        coinsOverride: clearReward.coinsDelta,
+        completedSession: false,
+        label: "[#A] Mainline Daily Clear",
+        source: mode,
+        isMainline: true,
+        bonusCoins: clearReward.coinsDelta,
+      });
+    }
+
+    // Record detailed focus entries preserving real task names
+    for (const item of delta.focusItems) {
+      recordFocusSession(this.dataModel, {
+        ts: item.ts,
+        minutes: item.minutes,
+        coinsOverride: item.coins,
+        completedSession: item.completed,
+        label: item.label,
+        source: mode,
+        isMainline: item.isMainline,
+        bonusCoins: item.bonusCoins,
+      });
+    }
+
+    if (totalAddedCoins > 0 || totalAddedTickets > 0 || delta.sessionsDelta > 0) {
+      this.dataModel.state.coins += totalAddedCoins;
+      this.dataModel.state.totalFocusCoins += totalAddedCoins;
       this.dataModel.state.totalFocusMinutes += delta.focusMinutesDelta;
-      this.dataModel.state.tickets += delta.ticketsDelta;
+      this.dataModel.state.tickets += totalAddedTickets;
       this.dataModel.state.completedSessions += delta.sessionsDelta;
-      if (delta.focusMinutesDelta > 0) {
-        recordFocusSession(this.dataModel, {
-          minutes: delta.focusMinutesDelta,
-          completedSession: delta.sessionsDelta > 0,
-          label: mode === "spiral-pomodoro" ? "Nautilus Spiral · Pomodoro" : "Nautilus Spiral · Focus",
-          source: mode,
-        });
+
+      const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+      const soundOpts = this.getSoundOptions();
+
+      if (opts.fromPomodoroCompletion) {
+        // Avoid competing with Spiral's DONE chime & PomodoroDoneModal; play coin/rank cue softly after 900ms
+        const delayMs = api.isPomodoroModalOpen?.() ? 900 : 350;
+        window.setTimeout(() => {
+          this.playFocusOrRankCue(rankBefore, rankAfter, true);
+        }, delayMs);
+      } else {
+        this.playFocusOrRankCue(rankBefore, rankAfter, false);
       }
+
+      if (opts.fromPomodoroCompletion && delta.sessionsDelta > 0 && this.dataModel.settings.spiralAutoBreak) {
+        this.startLocalBreak();
+      }
+
       await this.saveAndRefresh();
-      if (showNotice) {
-        new Notice(tr("syncedNotice", { coins: delta.coinsDelta }));
+
+      if (clearReward.awarded) {
+        new Notice(
+          tr("mainlineClearNotice", {
+            coins: clearReward.coinsDelta,
+            tickets: clearReward.ticketsDelta,
+          }),
+          6000,
+        );
+      } else if (showNotice && delta.coinsDelta > 0) {
+        const msg = delta.bonusCoinsDelta > 0
+          ? tr("syncedBonusNotice", { coins: delta.coinsDelta, bonus: delta.bonusCoinsDelta })
+          : tr("syncedNotice", { coins: delta.coinsDelta });
+        new Notice(msg, 4500);
       }
-      return delta.coinsDelta;
+      return totalAddedCoins;
     }
 
     if (delta.didInitializeBaseline) {
@@ -350,6 +527,15 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
     const todayKey = resolveSpiralTodayKey(api);
     if (!todayKey) return 0;
 
+    let snap: SpiralSnapshotLike | null = null;
+    if (typeof api.snapshot === "function") {
+      try {
+        snap = await api.snapshot();
+      } catch {
+        snap = null;
+      }
+    }
+
     const delta = importTodayFocus({
       mode: this.dataModel.settings.dataSource,
       state: api.getState?.(),
@@ -357,23 +543,32 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       workMinutes: this.dataModel.settings.workMinutes,
       syncState: this.dataModel.state.spiralSync,
       todayKey,
+      mainlineLabels: collectMainlineLabelsFromSnapshot(snap),
+      mainlineBonusEnabled: this.dataModel.settings.spiralMainlineBonus,
     });
 
     this.dataModel.state.spiralSync = delta.nextSyncState;
     if (delta.coinsDelta > 0 || delta.ticketsDelta > 0 || delta.sessionsDelta > 0) {
+      const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
       this.dataModel.state.coins += delta.coinsDelta;
       this.dataModel.state.totalFocusCoins += delta.coinsDelta;
       this.dataModel.state.totalFocusMinutes += delta.focusMinutesDelta;
       this.dataModel.state.tickets += delta.ticketsDelta;
       this.dataModel.state.completedSessions += delta.sessionsDelta;
-      if (delta.focusMinutesDelta > 0) {
+      for (const item of delta.focusItems) {
         recordFocusSession(this.dataModel, {
-          minutes: delta.focusMinutesDelta,
-          completedSession: delta.sessionsDelta > 0,
-          label: "Nautilus Spiral (Today Import)",
+          ts: item.ts,
+          minutes: item.minutes,
+          coinsOverride: item.coins,
+          completedSession: item.completed,
+          label: item.label,
           source: this.dataModel.settings.dataSource,
+          isMainline: item.isMainline,
+          bonusCoins: item.bonusCoins,
         });
       }
+      const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+      this.playFocusOrRankCue(rankBefore, rankAfter, true);
       await this.saveAndRefresh();
       new Notice(tr("importedTodayNotice", { coins: delta.coinsDelta }));
     } else {
@@ -393,21 +588,67 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
     await this.saveAndRefresh();
   }
 
+  private startLocalBreak(): void {
+    this.timer.reset(Date.now());
+    if (this.timer.getSnapshot(Date.now()).phase !== "break") {
+      this.timer.switchPhase(Date.now());
+    }
+    this.timer.toggleStartPause(Date.now());
+    new Notice(tr("spiralAutoBreakNotice", { mins: this.dataModel.settings.breakMinutes }), 5000);
+  }
+
+  private cancelLocalBreakIfActive(): void {
+    const snap = this.timer.getSnapshot(Date.now());
+    if (snap.phase === "break" || snap.status !== "idle") {
+      this.timer.reset(Date.now());
+      if (this.timer.getSnapshot(Date.now()).phase !== "work") {
+        this.timer.switchPhase(Date.now());
+      }
+    }
+  }
+
+  private playFocusOrRankCue(
+    rankBefore: ReturnType<typeof resolveRank>,
+    rankAfter: ReturnType<typeof resolveRank>,
+    playCoinWhenSameRank: boolean,
+  ): void {
+    const soundOpts = this.getSoundOptions();
+    if (rankAfter.tierIndex > rankBefore.tierIndex) {
+      playTierUpSound(soundOpts);
+    } else if (rankAfter.tierIndex === rankBefore.tierIndex && rankAfter.star > rankBefore.star) {
+      playStarUpSound(soundOpts);
+    } else if (playCoinWhenSameRank) {
+      playCoinSound(soundOpts);
+    }
+  }
+
   private onTick(): void {
+    const nowMs = Date.now();
+    const soundOpts = this.getSoundOptions();
+
     if (!this.isSpiralLinked()) {
       this.wasSpiralActive = false;
-      const nowMs = Date.now();
       const done = this.timer.tick(nowMs);
       if (done) {
-        playCompleteSound(this.dataModel.settings.soundEnabled);
         this.statusBar?.triggerCompletePulse();
         this.floatingPill?.triggerCompletePulse();
         if (done.completedPhase === "work") {
+          const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
           const gained = awardFocus(this.dataModel, {
             minutes: done.elapsedMinutes,
             completedSession: true,
             ts: nowMs,
           });
+          const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+          playCompleteSound(soundOpts);
+          if (rankAfter.tierIndex > rankBefore.tierIndex) {
+            window.setTimeout(() => playTierUpSound(soundOpts), 360);
+          } else if (rankAfter.tierIndex === rankBefore.tierIndex && rankAfter.star > rankBefore.star) {
+            window.setTimeout(() => playStarUpSound(soundOpts), 360);
+          } else {
+            window.setTimeout(() => playCoinSound(soundOpts), 360);
+          }
+
           const msg = tr("pomoWorkDoneNotice", { coins: gained });
           new Notice(msg, 6000);
           sendDesktopNotification(this.dataModel.settings.desktopNotifications, tr("pluginName"), msg);
@@ -426,6 +667,7 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
           void this.saveAndRefresh();
           return;
         } else {
+          playCompleteSound(soundOpts);
           const msg = tr("pomoBreakDoneNotice");
           new Notice(msg, 5000);
           sendDesktopNotification(this.dataModel.settings.desktopNotifications, tr("pluginName"), msg);
@@ -433,13 +675,29 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       }
     } else {
       const api = getNautilusSpiralApi(this.app);
-      const active = Boolean(api?.getPomodoroSummary?.(Date.now()));
+      const active = Boolean(api?.getPomodoroSummary?.(nowMs));
       if (this.wasSpiralActive && !active) {
         this.statusBar?.triggerCompletePulse();
         this.floatingPill?.triggerCompletePulse();
-        void this.syncSpiralNow(true);
+        void this.syncSpiralNow(true, { fromPomodoroCompletion: true });
       }
       this.wasSpiralActive = active;
+
+      // Also tick local auto-break timer while Spiral is idle
+      if (!active) {
+        const localSnap = this.timer.getSnapshot(nowMs);
+        if (localSnap.phase === "break" && localSnap.status === "running") {
+          const breakDone = this.timer.tick(nowMs);
+          if (breakDone) {
+            playCompleteSound(soundOpts);
+            this.statusBar?.triggerCompletePulse();
+            this.floatingPill?.triggerCompletePulse();
+            const msg = tr("pomoBreakDoneNotice");
+            new Notice(msg, 5000);
+            sendDesktopNotification(this.dataModel.settings.desktopNotifications, tr("pluginName"), msg);
+          }
+        }
+      }
     }
 
     this.refreshStatusBar();
@@ -569,13 +827,35 @@ class NautilusPomoSettingTab extends PluginSettingTab {
           }),
       );
 
-    if (data.settings.dataSource !== "standalone" && this.plugin.isSpiralLinked()) {
+    if (data.settings.dataSource !== "standalone") {
+      if (this.plugin.isSpiralLinked()) {
+        new Setting(containerEl)
+          .setName(tr("settingImportToday"))
+          .setDesc(tr("settingImportTodayDesc"))
+          .addButton((btn) =>
+            btn.setButtonText(tr("btnImportToday")).onClick(async () => {
+              await this.plugin.importSpiralToday();
+            }),
+          );
+      }
+
       new Setting(containerEl)
-        .setName(tr("settingImportToday"))
-        .setDesc(tr("settingImportTodayDesc"))
-        .addButton((btn) =>
-          btn.setButtonText(tr("btnImportToday")).onClick(async () => {
-            await this.plugin.importSpiralToday();
+        .setName(tr("settingSpiralMainlineBonus"))
+        .setDesc(tr("settingSpiralMainlineBonusDesc"))
+        .addToggle((tog) =>
+          tog.setValue(data.settings.spiralMainlineBonus).onChange(async (val) => {
+            data.settings.spiralMainlineBonus = val;
+            await this.plugin.saveAndRefresh();
+          }),
+        );
+
+      new Setting(containerEl)
+        .setName(tr("settingSpiralAutoBreak"))
+        .setDesc(tr("settingSpiralAutoBreakDesc"))
+        .addToggle((tog) =>
+          tog.setValue(data.settings.spiralAutoBreak).onChange(async (val) => {
+            data.settings.spiralAutoBreak = val;
+            await this.plugin.saveAndRefresh();
           }),
         );
     }
@@ -646,6 +926,48 @@ class NautilusPomoSettingTab extends PluginSettingTab {
           data.settings.soundEnabled = val;
           await this.plugin.saveAndRefresh();
         }),
+      );
+
+    new Setting(containerEl)
+      .setName(tr("settingSoundVolume"))
+      .setDesc(tr("settingSoundVolumeDesc"))
+      .addSlider((sl) =>
+        sl
+          .setLimits(0, 100, 5)
+          .setValue(data.settings.soundVolume)
+          .setDynamicTooltip()
+          .onChange(async (val) => {
+            data.settings.soundVolume = val;
+            await this.plugin.saveAndRefresh();
+          }),
+      );
+
+    new Setting(containerEl)
+      .setName(tr("settingSoundProfile"))
+      .setDesc(tr("settingSoundProfileDesc"))
+      .addDropdown((dd) =>
+        dd
+          .addOption("soft", tr("optProfileSoft"))
+          .addOption("arcade", tr("optProfileArcade"))
+          .setValue(data.settings.soundProfile)
+          .onChange(async (val) => {
+            data.settings.soundProfile = val as SoundProfile;
+            await this.plugin.saveAndRefresh();
+          }),
+      );
+
+    new Setting(containerEl)
+      .setName(tr("settingCustomSoundFolder"))
+      .setDesc(tr("settingCustomSoundFolderDesc"))
+      .addText((txt) =>
+        txt
+          .setPlaceholder("Assets/PomoSounds")
+          .setValue(data.settings.customSoundFolder)
+          .onChange(async (val) => {
+            data.settings.customSoundFolder = val.trim().replace(/\/+$/, "");
+            configureCustomSoundFolder(this.app, data.settings.customSoundFolder);
+            await this.plugin.saveAndRefresh();
+          }),
       );
 
     new Setting(containerEl)

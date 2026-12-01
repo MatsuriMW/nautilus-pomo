@@ -22,6 +22,9 @@ export interface FocusAwardInput {
   label?: string;
   source?: DataSourceMode;
   ts?: number;
+  coinsOverride?: number;
+  isMainline?: boolean;
+  bonusCoins?: number;
 }
 
 export interface RollDiceResult {
@@ -63,13 +66,16 @@ export function canRollDice(data: PomoGameData): { ok: boolean; reason?: "no_coi
 export function recordFocusSession(data: PomoGameData, input: FocusAwardInput): FocusRecord | null {
   const mins = Math.max(0, Math.floor(Number.isFinite(input.minutes) ? input.minutes : 0));
   if (mins <= 0) return null;
+  const coins = input.coinsOverride != null ? Math.max(0, Math.floor(input.coinsOverride)) : mins;
   const rec: FocusRecord = {
     ts: input.ts ?? Date.now(),
     minutes: mins,
-    coins: mins,
+    coins,
     label: (input.label ?? data.state.currentTaskLabel ?? "").trim(),
     completed: input.completedSession,
     source: input.source ?? data.settings.dataSource,
+    ...(input.isMainline ? { isMainline: true } : {}),
+    ...(input.bonusCoins && input.bonusCoins > 0 ? { bonusCoins: Math.floor(input.bonusCoins) } : {}),
   };
   data.state.focusHistory = [rec, ...data.state.focusHistory].slice(0, MAX_FOCUS_HISTORY);
   return rec;

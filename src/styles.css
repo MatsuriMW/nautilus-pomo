@@ -386,6 +386,49 @@
   margin-top: 6px;
 }
 
+.np-spiral-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.np-spiral-select {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.np-focus-jump-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.np-focus-row-link {
+  cursor: pointer;
+}
+
+.np-focus-row-link:hover {
+  background-color: var(--background-modifier-hover);
+}
+
+.np-focus-task-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.np-mainline-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.16);
+  color: var(--color-green);
+  flex-shrink: 0;
+}
+
 .np-task-row {
   margin-top: 10px;
 }

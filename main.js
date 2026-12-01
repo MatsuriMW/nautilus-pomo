@@ -66,6 +66,8 @@ ${line}`);
 }
 
 // src/bridge/nautilus-spiral.ts
+var MAINLINE_CLEAR_BONUS_COINS = 30;
+var MAINLINE_CLEAR_BONUS_TICKETS = 1;
 var MAX_RETENTION_DAYS = 60;
 function getNautilusSpiralApi(app) {
   const plugins = app?.plugins?.plugins;
@@ -77,6 +79,89 @@ function getNautilusSpiralApi(app) {
 }
 function isAutoWorkKey(key) {
   return String(key || "").trim().startsWith("🤖");
+}
+function normalizeTaskKey(label) {
+  return String(label || "").replace(/\[#[ABC]\]/gi, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+function isMainlineTask(label, mainlineLabels) {
+  if (!label) return false;
+  if (/\[#A\]/i.test(label)) return true;
+  if (!mainlineLabels || mainlineLabels.size === 0) return false;
+  return mainlineLabels.has(normalizeTaskKey(label));
+}
+function collectMainlineLabelsFromSnapshot(snap) {
+  const out = /* @__PURE__ */ new Set();
+  if (!snap) return out;
+  for (const t of snap.main?.tasks || []) {
+    const norm = normalizeTaskKey(t.label);
+    if (norm) out.add(norm);
+  }
+  for (const d of snap.doing || []) {
+    if (d.main) {
+      const norm = normalizeTaskKey(d.label);
+      if (norm) out.add(norm);
+    }
+  }
+  return out;
+}
+function extractSpiralTaskCandidates(snap, defaultJournalPath = "") {
+  if (!snap) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const d of snap.doing || []) {
+    if (!d.label || isAutoWorkKey(d.label)) continue;
+    const key = normalizeTaskKey(d.label);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      label: d.label.trim(),
+      main: Boolean(d.main),
+      refPath: snap.journal || defaultJournalPath,
+      isDoing: true
+    });
+  }
+  for (const row of snap.todo?.rows || []) {
+    if (!row.label || isAutoWorkKey(row.label)) continue;
+    const key = normalizeTaskKey(row.label);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    let refPath = snap.journal || defaultJournalPath;
+    if (row.ref) {
+      const colonIdx = row.ref.indexOf(":");
+      if (colonIdx !== -1 && colonIdx < row.ref.length - 1) {
+        refPath = row.ref.slice(colonIdx + 1);
+      }
+    }
+    out.push({
+      label: row.label.trim(),
+      main: /\[#A\]/i.test(row.label),
+      refPath,
+      isDoing: false
+    });
+    if (out.length >= 6) break;
+  }
+  return out.slice(0, 6);
+}
+function checkMainlineClearReward(input) {
+  const claimed = new Set(input.syncState.claimedMainlineDays || []);
+  if (!input.enabled || !input.todayKey || !input.mainSummary || input.mainSummary.total <= 0 || input.mainSummary.done < input.mainSummary.total || claimed.has(input.todayKey)) {
+    return {
+      awarded: false,
+      coinsDelta: 0,
+      ticketsDelta: 0,
+      nextSyncState: input.syncState
+    };
+  }
+  claimed.add(input.todayKey);
+  return {
+    awarded: true,
+    coinsDelta: MAINLINE_CLEAR_BONUS_COINS,
+    ticketsDelta: MAINLINE_CLEAR_BONUS_TICKETS,
+    nextSyncState: {
+      ...input.syncState,
+      claimedMainlineDays: Array.from(claimed)
+    }
+  };
 }
 function mergeIntervals(intervals) {
   const valid = [];
@@ -127,10 +212,13 @@ function computeSpiralSyncDelta(input) {
   const syncedNonPomoMinutes = { ...input.syncState.syncedNonPomoMinutes || {} };
   let ticketBucketMinutes = Math.max(0, Math.floor(input.syncState.ticketBucketMinutes || 0));
   const isFirstInit = !input.syncState.baselineInitialized && Boolean(input.initializeBaselineOnly);
+  const bonusEnabled = Boolean(input.mainlineBonusEnabled);
   let coinsDelta = 0;
+  let bonusCoinsDelta = 0;
   let ticketsDelta = 0;
   let sessionsDelta = 0;
   let focusMinutesDelta = 0;
+  const focusItems = [];
   if (input.mode === "spiral-pomodoro") {
     for (const [dayKey, entries] of Object.entries(pomodoroHistory)) {
       if (!Array.isArray(entries)) continue;
@@ -141,10 +229,24 @@ function computeSpiralSyncDelta(input) {
         seenPomosSet.add(id);
         if (!isFirstInit) {
           const mins = Math.max(1, Math.round(Number(entry.minutes) || (entry.end - entry.start) / 6e4));
-          coinsDelta += mins;
+          const label = (entry.label || "").trim();
+          const isMain = bonusEnabled && isMainlineTask(label, input.mainlineLabels);
+          const totalCoins = isMain ? Math.round(mins * 1.5) : mins;
+          const bonus = totalCoins - mins;
+          coinsDelta += totalCoins;
+          bonusCoinsDelta += bonus;
           focusMinutesDelta += mins;
           ticketsDelta += 1;
           sessionsDelta += 1;
+          focusItems.push({
+            ts: entry.end,
+            minutes: mins,
+            coins: totalCoins,
+            bonusCoins: bonus,
+            label: label || "Nautilus Spiral · Pomodoro",
+            completed: true,
+            isMainline: isMain
+          });
         }
       }
     }
@@ -157,8 +259,22 @@ function computeSpiralSyncDelta(input) {
         seenInterruptedSet.add(id);
         const mins = Math.floor(Number(entry.elapsed) || (entry.end - entry.start) / 6e4);
         if (!isFirstInit && mins >= 1) {
-          coinsDelta += mins;
+          const label = (entry.label || "").trim();
+          const isMain = bonusEnabled && isMainlineTask(label, input.mainlineLabels);
+          const totalCoins = isMain ? Math.round(mins * 1.5) : mins;
+          const bonus = totalCoins - mins;
+          coinsDelta += totalCoins;
+          bonusCoinsDelta += bonus;
           focusMinutesDelta += mins;
+          focusItems.push({
+            ts: entry.end,
+            minutes: mins,
+            coins: totalCoins,
+            bonusCoins: bonus,
+            label: label || "Nautilus Spiral · Partial",
+            completed: false,
+            isMainline: isMain
+          });
         }
       }
     }
@@ -174,6 +290,8 @@ function computeSpiralSyncDelta(input) {
     for (const dayKey of allDays) {
       const workIntervals = collectHumanWorkIntervals(workLog[dayKey]);
       const pomoIntervals = [];
+      let newDayPomoMins = 0;
+      const newPomoItems = [];
       const doneEntries = Array.isArray(pomodoroHistory[dayKey]) ? pomodoroHistory[dayKey] : [];
       for (const entry of doneEntries) {
         if (!entry || !Number.isFinite(entry.start) || !Number.isFinite(entry.end)) continue;
@@ -183,8 +301,21 @@ function computeSpiralSyncDelta(input) {
         if (!seenPomosSet.has(id)) {
           seenPomosSet.add(id);
           if (!isFirstInit) {
+            const mins = Math.max(1, Math.round(Number(entry.minutes) || (entry.end - entry.start) / 6e4));
+            const label = (entry.label || "").trim();
+            const isMain = bonusEnabled && isMainlineTask(label, input.mainlineLabels);
+            newDayPomoMins += mins;
             ticketsDelta += 1;
             sessionsDelta += 1;
+            newPomoItems.push({
+              ts: entry.end,
+              minutes: mins,
+              coins: isMain ? Math.round(mins * 1.5) : mins,
+              bonusCoins: isMain ? Math.round(mins * 1.5) - mins : 0,
+              label: label || "Nautilus Spiral · Pomodoro",
+              completed: true,
+              isMainline: isMain
+            });
           }
         }
       }
@@ -197,7 +328,23 @@ function computeSpiralSyncDelta(input) {
           if (span) pomoIntervals.push(span);
         }
         const id = `int:${dayKey}:${entry.start}:${entry.end}`;
-        seenInterruptedSet.add(id);
+        if (!seenInterruptedSet.has(id)) {
+          seenInterruptedSet.add(id);
+          if (!isFirstInit && elapsed >= 1) {
+            const label = (entry.label || "").trim();
+            const isMain = bonusEnabled && isMainlineTask(label, input.mainlineLabels);
+            newDayPomoMins += elapsed;
+            newPomoItems.push({
+              ts: entry.end,
+              minutes: elapsed,
+              coins: isMain ? Math.round(elapsed * 1.5) : elapsed,
+              bonusCoins: isMain ? Math.round(elapsed * 1.5) - elapsed : 0,
+              label: label || "Nautilus Spiral · Partial",
+              completed: false,
+              isMainline: isMain
+            });
+          }
+        }
       }
       const totalDayMinutes = mergeIntervals([...workIntervals, ...pomoIntervals]).totalMinutes;
       const pomoDayMinutes = mergeIntervals(pomoIntervals).totalMinutes;
@@ -206,8 +353,40 @@ function computeSpiralSyncDelta(input) {
       const prevNonPomo = syncedNonPomoMinutes[dayKey] || 0;
       if (!isFirstInit) {
         const addedTotal = Math.max(0, totalDayMinutes - prevTotal);
-        coinsDelta += addedTotal;
         focusMinutesDelta += addedTotal;
+        let remainingAdded = addedTotal;
+        for (const pItem of newPomoItems) {
+          if (remainingAdded <= 0) break;
+          const creditedMins = Math.min(remainingAdded, pItem.minutes);
+          const totalCoins = pItem.isMainline ? Math.round(creditedMins * 1.5) : creditedMins;
+          const bonus = totalCoins - creditedMins;
+          coinsDelta += totalCoins;
+          bonusCoinsDelta += bonus;
+          remainingAdded -= creditedMins;
+          focusItems.push({
+            ...pItem,
+            minutes: creditedMins,
+            coins: totalCoins,
+            bonusCoins: bonus
+          });
+        }
+        if (remainingAdded > 0) {
+          const primaryTask = pickPrimaryWorkLogTask(workLog[dayKey]);
+          const isMain = bonusEnabled && Boolean(primaryTask && isMainlineTask(primaryTask, input.mainlineLabels));
+          const totalCoins = isMain ? Math.round(remainingAdded * 1.5) : remainingAdded;
+          const bonus = totalCoins - remainingAdded;
+          coinsDelta += totalCoins;
+          bonusCoinsDelta += bonus;
+          focusItems.push({
+            ts: input.nowMs ?? Date.now(),
+            minutes: remainingAdded,
+            coins: totalCoins,
+            bonusCoins: bonus,
+            label: primaryTask || "Nautilus Spiral · Focus",
+            completed: false,
+            isMainline: isMain
+          });
+        }
         const addedNonPomo = Math.max(0, nonPomoDayMinutes - prevNonPomo);
         if (addedNonPomo > 0) {
           ticketBucketMinutes += addedNonPomo;
@@ -219,6 +398,7 @@ function computeSpiralSyncDelta(input) {
           }
         }
       }
+      void newDayPomoMins;
       syncedDayMinutes[dayKey] = Math.max(prevTotal, totalDayMinutes);
       syncedNonPomoMinutes[dayKey] = Math.max(prevNonPomo, nonPomoDayMinutes);
     }
@@ -229,15 +409,18 @@ function computeSpiralSyncDelta(input) {
     seenInterrupted: Array.from(seenInterruptedSet),
     syncedDayMinutes,
     syncedNonPomoMinutes,
-    ticketBucketMinutes
+    ticketBucketMinutes,
+    claimedMainlineDays: Array.from(new Set(input.syncState.claimedMainlineDays || []))
   }, input.todayKey);
   return {
     nextSyncState: pruned,
     coinsDelta,
+    bonusCoinsDelta,
     ticketsDelta,
     sessionsDelta,
     focusMinutesDelta,
-    didInitializeBaseline: isFirstInit
+    didInitializeBaseline: isFirstInit,
+    focusItems
   };
 }
 function importTodayFocus(input) {
@@ -248,7 +431,8 @@ function importTodayFocus(input) {
     seenInterrupted: (input.syncState.seenInterrupted || []).filter((id) => !id.startsWith(`int:${todayKey}:`)),
     syncedDayMinutes: { ...input.syncState.syncedDayMinutes || {}, [todayKey]: 0 },
     syncedNonPomoMinutes: { ...input.syncState.syncedNonPomoMinutes || {}, [todayKey]: 0 },
-    ticketBucketMinutes: input.syncState.ticketBucketMinutes || 0
+    ticketBucketMinutes: input.syncState.ticketBucketMinutes || 0,
+    claimedMainlineDays: [...input.syncState.claimedMainlineDays || []]
   };
   const todayOnlyState = {
     workLog: input.state?.workLog?.[todayKey] ? { [todayKey]: input.state.workLog[todayKey] } : {},
@@ -277,7 +461,8 @@ function importTodayFocus(input) {
         ...input.syncState.syncedNonPomoMinutes || {},
         [todayKey]: res.nextSyncState.syncedNonPomoMinutes[todayKey] ?? 0
       },
-      ticketBucketMinutes: res.nextSyncState.ticketBucketMinutes
+      ticketBucketMinutes: res.nextSyncState.ticketBucketMinutes,
+      claimedMainlineDays: res.nextSyncState.claimedMainlineDays
     }
   };
 }
@@ -315,6 +500,21 @@ function collectHumanWorkIntervals(dayWork) {
     }
   }
   return out;
+}
+function pickPrimaryWorkLogTask(dayWork) {
+  if (!dayWork || typeof dayWork !== "object") return "";
+  let bestKey = "";
+  let latestEnd = -1;
+  for (const [taskKey, segs] of Object.entries(dayWork)) {
+    if (isAutoWorkKey(taskKey) || !Array.isArray(segs)) continue;
+    for (const seg of segs) {
+      if (Array.isArray(seg) && typeof seg[1] === "number" && seg[1] > latestEnd) {
+        latestEnd = seg[1];
+        bestKey = taskKey;
+      }
+    }
+  }
+  return bestKey;
 }
 function snapshotDayTotals(workLog, pomodoroHistory, pomodoroInterrupted, dayCutoffHour, syncedDayMinutes, syncedNonPomoMinutes) {
   const allDays = /* @__PURE__ */ new Set([
@@ -367,7 +567,8 @@ function pruneSyncMaps(state, todayKey) {
     seenInterrupted: state.seenInterrupted.filter((id) => keepDay(dayFromId(id))),
     syncedDayMinutes: nextDayMinutes,
     syncedNonPomoMinutes: nextNonPomoMinutes,
-    ticketBucketMinutes: state.ticketBucketMinutes
+    ticketBucketMinutes: state.ticketBucketMinutes,
+    claimedMainlineDays: (state.claimedMainlineDays || []).filter((d) => keepDay(d))
   };
 }
 function parseDayKeyMs(dayKey) {
@@ -513,13 +714,16 @@ function canRollDice(data) {
 function recordFocusSession(data, input) {
   const mins = Math.max(0, Math.floor(Number.isFinite(input.minutes) ? input.minutes : 0));
   if (mins <= 0) return null;
+  const coins = input.coinsOverride != null ? Math.max(0, Math.floor(input.coinsOverride)) : mins;
   const rec = {
     ts: input.ts ?? Date.now(),
     minutes: mins,
-    coins: mins,
+    coins,
     label: (input.label ?? data.state.currentTaskLabel ?? "").trim(),
     completed: input.completedSession,
-    source: input.source ?? data.settings.dataSource
+    source: input.source ?? data.settings.dataSource,
+    ...input.isMainline ? { isMainline: true } : {},
+    ...input.bonusCoins && input.bonusCoins > 0 ? { bonusCoins: Math.floor(input.bonusCoins) } : {}
   };
   data.state.focusHistory = [rec, ...data.state.focusHistory].slice(0, MAX_FOCUS_HISTORY);
   return rec;
@@ -766,8 +970,13 @@ var MESSAGES = {
     spiralMissingFallback: "Nautilus Spiral not detected — using standalone timer",
     syncNow: "Sync now",
     syncedNotice: "Synced +{coins} coins from Nautilus Spiral",
+    syncedBonusNotice: "Synced +{coins} coins (incl. +{bonus} from [#A] mainline!)",
+    mainlineClearNotice: "Daily [#A] Mainline Cleared! +{coins} coins · +{tickets} ticket",
     nothingNewToSync: "Already up to date with Nautilus Spiral",
     importedTodayNotice: "Imported today's focus: +{coins} coins",
+    spiralTaskPickerDefault: "Independent / Current DOING",
+    spiralTaskStartBtn: "Start",
+    spiralAutoBreakNotice: "Break started ({mins}m) — roll a dice while you rest!",
     workMinLabel: "Work (min)",
     breakMinLabel: "Break (min)",
     taskPlaceholder: "What are you focusing on? (optional)",
@@ -810,6 +1019,7 @@ var MESSAGES = {
     noRollsYet: "No dice rolls yet.",
     noFocusYet: "No focus sessions recorded yet.",
     todayFocusSummary: "Today: {mins}m · +{coins} coins · {sessions} sessions",
+    clickRowToOpenJournal: "Click any Spiral entry to jump to today's journal",
     colDate: "Date",
     colRoll: "Roll",
     colBet: "Bet",
@@ -834,6 +1044,10 @@ var MESSAGES = {
     settingImportToday: "Import today's logged focus",
     settingImportTodayDesc: "Credit focus already logged in Nautilus Spiral earlier today (before enabling sync).",
     btnImportToday: "Import today",
+    settingSpiralMainlineBonus: "[#A] Mainline 1.5x bonus & clear chest",
+    settingSpiralMainlineBonusDesc: "Award 1.5x coins for [#A] mainline focus and +30 coins / +1 ticket when all daily mainlines are done.",
+    settingSpiralAutoBreak: "Auto-start break after Spiral Pomodoro",
+    settingSpiralAutoBreakDesc: "Start a local break countdown after completing a Nautilus Spiral Pomodoro (without writing to Spiral workLog).",
     settingGameMode: "Dice rule mode",
     settingGameModeDesc: "Balanced limits max bet to 25% and requires 1 ticket per roll. Classic allows unlimited all-in.",
     optBalanced: "Balanced (anti-tilt)",
@@ -845,7 +1059,15 @@ var MESSAGES = {
     settingWorkMin: "Default work duration (min)",
     settingBreakMin: "Default break duration (min)",
     settingSound: "Sound effects",
-    settingSoundDesc: "Play subtle synthesized audio cues on completion, dice roll, and prestige.",
+    settingSoundDesc: "Play synthesized audio cues on completion, dice roll, coin gain, and rank up.",
+    settingSoundVolume: "Sound volume",
+    settingSoundVolumeDesc: "Master volume for synthesized and custom sound effects (0–100%).",
+    settingSoundProfile: "Sound profile",
+    settingSoundProfileDesc: "Soft matches Nautilus Spiral's warm C-major palette; Arcade is brighter.",
+    optProfileSoft: "Soft (warm & subtle)",
+    optProfileArcade: "Arcade (bright & crisp)",
+    settingCustomSoundFolder: "Custom sound folder (optional)",
+    settingCustomSoundFolderDesc: "Vault folder containing .wav/.mp3/.ogg overrides named: complete, roll-tick, coin, win, big-win, loss, big-loss, star-up, tier-up, prestige, click, start, stop.",
     settingDesktopNotify: "Desktop notifications",
     settingDesktopNotifyDesc: "Show a system notification when a focus or break session finishes.",
     settingShowRank: "Show rank in status bar",
@@ -875,8 +1097,13 @@ var MESSAGES = {
     spiralMissingFallback: "未检测到螺旋日程，已回退为独立计时器",
     syncNow: "立即同步",
     syncedNotice: "已从螺旋日程同步 +{coins} 硬币",
+    syncedBonusNotice: "已从螺旋日程同步 +{coins} 硬币（含 [#A] 主线加成 +{bonus}）",
+    mainlineClearNotice: "今日 [#A] 主线全部通关！额外奖励 +{coins} 硬币 · +{tickets} 张骰子券",
     nothingNewToSync: "暂无新的螺旋日程专注记录",
     importedTodayNotice: "已导入今日历史专注：+{coins} 硬币",
+    spiralTaskPickerDefault: "独立番茄钟 / 当前 DOING 任务",
+    spiralTaskStartBtn: "开干",
+    spiralAutoBreakNotice: "已自动进入 {mins} 分钟休息——趁现在摇一把骰子吧！",
     workMinLabel: "专注 (分钟)",
     breakMinLabel: "休息 (分钟)",
     taskPlaceholder: "正在专注做什么？（可选）",
@@ -919,6 +1146,7 @@ var MESSAGES = {
     noRollsYet: "还没有掷骰记录。",
     noFocusYet: "还没有记录到专注时段。",
     todayFocusSummary: "今日累计：{mins} 分钟 · +{coins} 硬币 · {sessions} 轮",
+    clickRowToOpenJournal: "点击任意螺旋日程记录可直接跳回今日日记",
     colDate: "时间",
     colRoll: "点数",
     colBet: "下注",
@@ -943,6 +1171,10 @@ var MESSAGES = {
     settingImportToday: "导入今天已记录的专注",
     settingImportTodayDesc: "把开启联动前今天已在螺旋日程里记录过的专注时长补发为硬币。",
     btnImportToday: "导入今日记录",
+    settingSpiralMainlineBonus: "[#A] 主线 1.5× 加成与通关宝箱",
+    settingSpiralMainlineBonusDesc: "专注 [#A] 主线任务按 1.5 倍发币；当天主线全部勾选完成时额外奖励 +30 硬币和 1 张骰子券。",
+    settingSpiralAutoBreak: "螺旋番茄钟结束后自动进入休息",
+    settingSpiralAutoBreakDesc: "螺旋番茄钟完成一轮后自动开启本地休息倒计时（不污染螺旋日程的 workLog）。",
     settingGameMode: "骰子规则模式",
     settingGameModeDesc: "节制模式限制单把最高下注 25% 且每局耗 1 张券；原版模式不限次数且可梭哈。",
     optBalanced: "节制模式（防上头）",
@@ -953,8 +1185,16 @@ var MESSAGES = {
     optThemeMinimalist: "Minimalist Focus（微光 → 极境）",
     settingWorkMin: "默认专注时长（分钟）",
     settingBreakMin: "默认休息时长（分钟）",
-    settingSound: "微音效提示",
-    settingSoundDesc: "在完成专注、掷骰和转生时播放轻柔的合成音效。",
+    settingSound: "声学反馈音效",
+    settingSoundDesc: "在完成专注、硬币落袋、掷骰停针与升段时播放细腻的音效。",
+    settingSoundVolume: "音效音量",
+    settingSoundVolumeDesc: "调整合成音效与自定义采样的主音量（0–100%）。",
+    settingSoundProfile: "音色风格",
+    settingSoundProfileDesc: "柔和风格对齐螺旋日程的暖 C 大调；街机风格更清亮。",
+    optProfileSoft: "柔和极简（Soft）",
+    optProfileArcade: "街机清亮（Arcade）",
+    settingCustomSoundFolder: "自定义音效目录（可选）",
+    settingCustomSoundFolderDesc: "填 Vault 内文件夹路径，放入同名 .wav/.mp3/.ogg 可覆盖默认音效：complete, roll-tick, coin, win, big-win, loss, big-loss, star-up, tier-up, prestige, click, start, stop。",
     settingDesktopNotify: "系统桌面通知",
     settingDesktopNotifyDesc: "专注或休息倒计时结束时弹出系统级通知提醒（离开 Obsidian 也能看到）。",
     settingShowRank: "状态栏显示段位图标",
@@ -990,7 +1230,8 @@ function createEmptySpiralSyncState() {
     seenInterrupted: [],
     syncedDayMinutes: {},
     syncedNonPomoMinutes: {},
-    ticketBucketMinutes: 0
+    ticketBucketMinutes: 0,
+    claimedMainlineDays: []
   };
 }
 function createDefaultData() {
@@ -1003,10 +1244,15 @@ function createDefaultData() {
       dataSource: "standalone",
       rankTheme: "classic",
       soundEnabled: true,
+      soundVolume: 75,
+      soundProfile: "soft",
+      customSoundFolder: "",
       desktopNotifications: true,
       showRankInStatusBar: true,
       floatingWidget: false,
-      writeToDailyNote: false
+      writeToDailyNote: false,
+      spiralAutoBreak: true,
+      spiralMainlineBonus: true
     },
     state: {
       coins: 0,
@@ -1042,10 +1288,19 @@ function normalizeData(raw) {
       base.settings.rankTheme = s.rankTheme;
     }
     if (typeof s.soundEnabled === "boolean") base.settings.soundEnabled = s.soundEnabled;
+    base.settings.soundVolume = clampInt(s.soundVolume, 0, 100, base.settings.soundVolume);
+    if (s.soundProfile === "soft" || s.soundProfile === "arcade") {
+      base.settings.soundProfile = s.soundProfile;
+    }
+    if (typeof s.customSoundFolder === "string") {
+      base.settings.customSoundFolder = s.customSoundFolder.trim().replace(/\/+$/, "");
+    }
     if (typeof s.desktopNotifications === "boolean") base.settings.desktopNotifications = s.desktopNotifications;
     if (typeof s.showRankInStatusBar === "boolean") base.settings.showRankInStatusBar = s.showRankInStatusBar;
     if (typeof s.floatingWidget === "boolean") base.settings.floatingWidget = s.floatingWidget;
     if (typeof s.writeToDailyNote === "boolean") base.settings.writeToDailyNote = s.writeToDailyNote;
+    if (typeof s.spiralAutoBreak === "boolean") base.settings.spiralAutoBreak = s.spiralAutoBreak;
+    if (typeof s.spiralMainlineBonus === "boolean") base.settings.spiralMainlineBonus = s.spiralMainlineBonus;
   }
   if (src.state && typeof src.state === "object") {
     const st = src.state;
@@ -1095,6 +1350,9 @@ function normalizeData(raw) {
         }
       }
       base.state.spiralSync.ticketBucketMinutes = nonNegInt(sp.ticketBucketMinutes, 0);
+      if (Array.isArray(sp.claimedMainlineDays)) {
+        base.state.spiralSync.claimedMainlineDays = sp.claimedMainlineDays.filter((x) => typeof x === "string");
+      }
     }
   }
   return base;
@@ -1495,8 +1753,44 @@ var PomoFloatingPill = class {
 // src/ui/game-modal.ts
 var import_obsidian4 = require("obsidian");
 
+// src/engine/day-boundary.ts
+function getLogicalTodayStartMs(nowMs, dayCutoffHour = 0) {
+  const cutoff = Math.max(0, Math.min(23, Math.floor(Number(dayCutoffHour) || 0)));
+  const d = new Date(nowMs);
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), cutoff, 0, 0, 0);
+  if (d.getHours() < cutoff) {
+    start.setDate(start.getDate() - 1);
+  }
+  return start.getTime();
+}
+
 // src/ui/sound.ts
 var sharedCtx = null;
+var noiseBuffer = null;
+var customApp = null;
+var customFolder = "";
+var sampleCache = /* @__PURE__ */ new Map();
+var samplePending = /* @__PURE__ */ new Set();
+function configureCustomSoundFolder(app, folder) {
+  const clean = String(folder || "").trim().replace(/\/+$/, "");
+  if (customApp !== app || customFolder !== clean) {
+    customApp = app;
+    customFolder = clean;
+    sampleCache.clear();
+    samplePending.clear();
+  }
+}
+function normalizeOpts(input) {
+  if (typeof input === "boolean") {
+    return { enabled: input, volScale: 0.75, profile: "soft" };
+  }
+  const vol = Number.isFinite(Number(input.volume)) ? Math.min(100, Math.max(0, Number(input.volume))) : 75;
+  return {
+    enabled: Boolean(input.enabled) && vol > 0,
+    volScale: vol / 100,
+    profile: input.profile === "arcade" ? "arcade" : "soft"
+  };
+}
 function getAudioContext() {
   if (typeof window === "undefined") return null;
   const Ctor = window.AudioContext || window.webkitAudioContext;
@@ -1510,14 +1804,86 @@ function getAudioContext() {
   }
   return sharedCtx;
 }
-function playTones(enabled, tones) {
-  if (!enabled) return;
+function getNoiseBuffer(ctx) {
+  if (noiseBuffer && noiseBuffer.sampleRate === ctx.sampleRate) {
+    return noiseBuffer;
+  }
+  const len = Math.floor(ctx.sampleRate * 0.25);
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    ch[i] = Math.random() * 2 - 1;
+  }
+  noiseBuffer = buf;
+  return buf;
+}
+function hasFocusForUiCue() {
+  if (typeof document === "undefined") return true;
+  return typeof document.hasFocus === "function" ? document.hasFocus() : true;
+}
+function tryPlayCustomSample(cue, ctx, volScale) {
+  if (!customApp || !customFolder) return false;
+  const cacheKey = `${customFolder}/${cue}`;
+  if (sampleCache.has(cacheKey)) {
+    const buf = sampleCache.get(cacheKey);
+    if (!buf) return false;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const gain = ctx.createGain();
+    gain.gain.value = Math.min(0.95, 0.7 * volScale);
+    src.connect(gain);
+    gain.connect(ctx.destination);
+    src.start();
+    return true;
+  }
+  if (!samplePending.has(cacheKey)) {
+    samplePending.add(cacheKey);
+    void (async () => {
+      try {
+        const adapter = customApp?.vault?.adapter;
+        if (!adapter) {
+          sampleCache.set(cacheKey, null);
+          return;
+        }
+        for (const ext of ["wav", "mp3", "ogg"]) {
+          const path = `${customFolder}/${cue}.${ext}`;
+          if (await adapter.exists(path)) {
+            const bin = await adapter.readBinary(path);
+            const decoded = await ctx.decodeAudioData(bin.slice(0));
+            sampleCache.set(cacheKey, decoded);
+            return;
+          }
+        }
+        sampleCache.set(cacheKey, null);
+      } catch {
+        sampleCache.set(cacheKey, null);
+      } finally {
+        samplePending.delete(cacheKey);
+      }
+    })();
+  }
+  return false;
+}
+function playSynth(optsInput, cue, tones, noises = [], requireFocus = false) {
+  const opts = normalizeOpts(optsInput);
+  if (!opts.enabled) return;
+  if (requireFocus && !hasFocusForUiCue()) return;
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
+    if (tryPlayCustomSample(cue, ctx, opts.volScale)) return;
     const base = ctx.currentTime;
+    const masterFilter = ctx.createBiquadFilter();
+    masterFilter.type = "lowpass";
+    masterFilter.frequency.setValueAtTime(opts.profile === "arcade" ? 4200 : 2600, base);
+    masterFilter.Q.setValueAtTime(0.7, base);
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(1.85 * opts.volScale, base);
+    masterFilter.connect(masterGain);
+    masterGain.connect(ctx.destination);
     for (const t of tones) {
       const start = base + (t.delay ?? 0);
+      const atk = Math.min(t.duration * 0.4, t.attack ?? 0.01);
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = t.type ?? "sine";
@@ -1526,58 +1892,174 @@ function playTones(enabled, tones) {
         osc.frequency.exponentialRampToValueAtTime(t.endFreq, start + t.duration);
       }
       gain.gain.setValueAtTime(1e-4, start);
-      gain.gain.exponentialRampToValueAtTime(t.gain, start + 0.015);
+      gain.gain.linearRampToValueAtTime(t.gain, start + atk);
       gain.gain.exponentialRampToValueAtTime(1e-4, start + t.duration);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(masterFilter);
       osc.start(start);
       osc.stop(start + t.duration + 0.02);
+    }
+    if (noises.length > 0) {
+      const buf = getNoiseBuffer(ctx);
+      for (const n of noises) {
+        const start = base + (n.delay ?? 0);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(n.centerFreq, start);
+        bp.Q.setValueAtTime(n.q, start);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(1e-4, start);
+        gain.gain.linearRampToValueAtTime(n.gain, start + 3e-3);
+        gain.gain.exponentialRampToValueAtTime(1e-4, start + n.duration);
+        src.connect(bp);
+        bp.connect(gain);
+        gain.connect(masterFilter);
+        src.start(start);
+        src.stop(start + n.duration + 0.01);
+      }
     }
   } catch {
   }
 }
-function playCompleteSound(enabled) {
-  playTones(enabled, [
-    { freq: 523.25, duration: 0.14, gain: 0.07, type: "triangle", delay: 0 },
-    { freq: 659.25, duration: 0.16, gain: 0.07, type: "triangle", delay: 0.1 },
-    { freq: 783.99, duration: 0.28, gain: 0.08, type: "triangle", delay: 0.2 }
+function playChipClickSound(opts) {
+  playSynth(
+    opts,
+    "click",
+    [{ freq: 520, endFreq: 340, duration: 0.03, gain: 0.055, type: "sine", attack: 4e-3 }],
+    [{ centerFreq: 1900, q: 2, duration: 0.012, gain: 0.025 }],
+    true
+  );
+}
+function playStartSound(opts) {
+  playSynth(
+    opts,
+    "start",
+    [
+      { freq: 392, duration: 0.08, gain: 0.07, type: "sine", delay: 0 },
+      { freq: 523.25, duration: 0.08, gain: 0.075, type: "sine", delay: 0.055 },
+      { freq: 783.99, duration: 0.16, gain: 0.08, type: "triangle", delay: 0.11 }
+    ],
+    [],
+    true
+  );
+}
+function playStopSound(opts) {
+  playSynth(
+    opts,
+    "stop",
+    [
+      { freq: 587.33, duration: 0.08, gain: 0.065, type: "sine", delay: 0 },
+      { freq: 392, duration: 0.16, gain: 0.07, type: "sine", delay: 0.06 }
+    ],
+    [],
+    true
+  );
+}
+function playCompleteSound(opts) {
+  playSynth(opts, "complete", [
+    { freq: 523.25, duration: 0.14, gain: 0.085, type: "triangle", delay: 0, attack: 0.015 },
+    { freq: 659.25, duration: 0.16, gain: 0.085, type: "triangle", delay: 0.095, attack: 0.015 },
+    { freq: 783.99, duration: 0.28, gain: 0.095, type: "sine", delay: 0.19, attack: 0.018 }
   ]);
 }
-function playRollTickSound(enabled) {
-  playTones(enabled, [
-    { freq: 420, endFreq: 560, duration: 0.045, gain: 0.03, type: "sine" }
+function playRollTickSound(opts, step = 0, totalSteps = 12) {
+  const { profile } = normalizeOpts(opts);
+  const ratio = totalSteps > 1 ? Math.min(1, Math.max(0, step / (totalSteps - 1))) : 0.5;
+  const fStart = profile === "arcade" ? 440 : 380;
+  const fEnd = profile === "arcade" ? 820 : 680;
+  const bodyFreq = fStart + (fEnd - fStart) * ratio;
+  playSynth(
+    opts,
+    "roll-tick",
+    [
+      {
+        freq: bodyFreq,
+        endFreq: bodyFreq * 0.72,
+        duration: 0.036,
+        gain: 0.05,
+        type: "triangle",
+        attack: 3e-3
+      }
+    ],
+    [
+      {
+        centerFreq: 2100 + ratio * 700,
+        q: 2.2,
+        duration: 0.014,
+        gain: 0.04
+      }
+    ],
+    true
+  );
+}
+function playCoinSound(opts) {
+  playSynth(opts, "coin", [
+    // Primary metallic clink
+    { freq: 1975.53, duration: 0.11, gain: 0.075, type: "sine", delay: 0, attack: 5e-3 },
+    { freq: 2960, duration: 0.09, gain: 0.04, type: "sine", delay: 0, attack: 5e-3 },
+    // Secondary bounce clink
+    { freq: 2349.32, duration: 0.16, gain: 0.065, type: "sine", delay: 0.068, attack: 5e-3 },
+    { freq: 3520, duration: 0.12, gain: 0.03, type: "sine", delay: 0.068, attack: 5e-3 }
   ]);
 }
-function playDiceOutcomeSound(enabled, multiplier) {
+function playDiceOutcomeSound(opts, multiplier) {
   if (multiplier >= 2) {
-    playTones(enabled, [
-      { freq: 587.33, duration: 0.12, gain: 0.07, type: "triangle", delay: 0 },
-      { freq: 739.99, duration: 0.12, gain: 0.07, type: "triangle", delay: 0.08 },
-      { freq: 880, duration: 0.14, gain: 0.08, type: "triangle", delay: 0.16 },
-      { freq: 1174.66, duration: 0.3, gain: 0.08, type: "triangle", delay: 0.24 }
+    playSynth(opts, "big-win", [
+      { freq: 523.25, duration: 0.11, gain: 0.08, type: "triangle", delay: 0 },
+      { freq: 659.25, duration: 0.11, gain: 0.08, type: "triangle", delay: 0.075 },
+      { freq: 783.99, duration: 0.13, gain: 0.085, type: "triangle", delay: 0.15 },
+      { freq: 1046.5, duration: 0.3, gain: 0.095, type: "sine", delay: 0.225 },
+      // Coin cascade tail
+      { freq: 2093, duration: 0.11, gain: 0.05, type: "sine", delay: 0.26, attack: 5e-3 },
+      { freq: 2637.02, duration: 0.15, gain: 0.045, type: "sine", delay: 0.33, attack: 5e-3 }
     ]);
   } else if (multiplier > 0) {
-    playTones(enabled, [
-      { freq: 523.25, duration: 0.12, gain: 0.06, type: "triangle", delay: 0 },
-      { freq: 659.25, duration: 0.2, gain: 0.06, type: "triangle", delay: 0.09 }
+    playSynth(opts, "win", [
+      { freq: 523.25, duration: 0.11, gain: 0.075, type: "triangle", delay: 0 },
+      { freq: 659.25, duration: 0.19, gain: 0.08, type: "sine", delay: 0.08 },
+      { freq: 1975.53, duration: 0.1, gain: 0.04, type: "sine", delay: 0.14, attack: 5e-3 }
     ]);
   } else if (multiplier <= -2) {
-    playTones(enabled, [
-      { freq: 293.66, endFreq: 220, duration: 0.18, gain: 0.07, type: "sawtooth", delay: 0 },
-      { freq: 220, endFreq: 146.83, duration: 0.28, gain: 0.06, type: "sawtooth", delay: 0.14 }
-    ]);
+    playSynth(
+      opts,
+      "big-loss",
+      [
+        { freq: 145, endFreq: 78, duration: 0.18, gain: 0.12, type: "triangle", delay: 0, attack: 8e-3 },
+        { freq: 293.66, endFreq: 220, duration: 0.24, gain: 0.075, type: "sine", delay: 0.06, attack: 0.015 },
+        { freq: 220, endFreq: 164.81, duration: 0.28, gain: 0.07, type: "sine", delay: 0.16, attack: 0.015 }
+      ],
+      [{ centerFreq: 520, q: 1.4, duration: 0.025, gain: 0.035 }]
+    );
   } else {
-    playTones(enabled, [
-      { freq: 349.23, endFreq: 261.63, duration: 0.2, gain: 0.05, type: "triangle" }
+    playSynth(opts, "loss", [
+      { freq: 280, endFreq: 210, duration: 0.15, gain: 0.08, type: "triangle", delay: 0, attack: 8e-3 },
+      { freq: 220, endFreq: 185, duration: 0.18, gain: 0.06, type: "sine", delay: 0.07, attack: 0.012 }
     ]);
   }
 }
-function playPrestigeSound(enabled) {
-  playTones(enabled, [
-    { freq: 523.25, duration: 0.15, gain: 0.07, type: "triangle", delay: 0 },
-    { freq: 659.25, duration: 0.15, gain: 0.07, type: "triangle", delay: 0.1 },
-    { freq: 783.99, duration: 0.15, gain: 0.07, type: "triangle", delay: 0.2 },
-    { freq: 1046.5, duration: 0.42, gain: 0.09, type: "triangle", delay: 0.3 }
+function playStarUpSound(opts) {
+  playSynth(opts, "star-up", [
+    { freq: 659.25, duration: 0.12, gain: 0.075, type: "sine", delay: 0 },
+    { freq: 987.77, duration: 0.22, gain: 0.085, type: "sine", delay: 0.09 }
+  ]);
+}
+function playTierUpSound(opts) {
+  playSynth(opts, "tier-up", [
+    { freq: 523.25, duration: 0.13, gain: 0.08, type: "triangle", delay: 0 },
+    { freq: 659.25, duration: 0.13, gain: 0.08, type: "triangle", delay: 0.08 },
+    { freq: 783.99, duration: 0.15, gain: 0.085, type: "triangle", delay: 0.16 },
+    { freq: 1174.66, duration: 0.34, gain: 0.095, type: "sine", delay: 0.24 }
+  ]);
+}
+function playPrestigeSound(opts) {
+  playSynth(opts, "prestige", [
+    { freq: 261.63, duration: 0.45, gain: 0.07, type: "triangle", delay: 0, attack: 0.02 },
+    { freq: 523.25, duration: 0.15, gain: 0.08, type: "triangle", delay: 0 },
+    { freq: 659.25, duration: 0.15, gain: 0.08, type: "triangle", delay: 0.09 },
+    { freq: 783.99, duration: 0.17, gain: 0.085, type: "triangle", delay: 0.18 },
+    { freq: 1046.5, duration: 0.44, gain: 0.1, type: "sine", delay: 0.27 }
   ]);
 }
 
@@ -1756,6 +2238,8 @@ var PomoGameModal = class extends import_obsidian4.Modal {
     this.viewMode = "main";
     this.logTab = "rolls";
     this.ladderExpanded = false;
+    this.spiralCandidates = [];
+    this.spiralCandidatesLoaded = false;
     this.lastBanner = null;
     this.lastRollEffect = null;
     this.rolling = false;
@@ -1768,6 +2252,9 @@ var PomoGameModal = class extends import_obsidian4.Modal {
   onOpen() {
     this.modalEl.addClass("np-game-modal");
     this.render();
+    if (this.host.isSpiralLinked()) {
+      void this.loadSpiralCandidates();
+    }
     this.modalTickInterval = window.setInterval(() => {
       if (this.countdownEl) {
         const snap = this.host.getTimerSnapshot();
@@ -1799,6 +2286,17 @@ var PomoGameModal = class extends import_obsidian4.Modal {
   refreshView() {
     if (this.rolling) return;
     this.render();
+  }
+  async loadSpiralCandidates() {
+    try {
+      this.spiralCandidates = await this.host.getSpiralTaskCandidates();
+      this.spiralCandidatesLoaded = true;
+      if (!this.rolling && this.viewMode === "main") {
+        this.render();
+      }
+    } catch {
+      this.spiralCandidatesLoaded = true;
+    }
   }
   clearSweepTimers() {
     for (const id of this.sweepTimeouts) {
@@ -1866,6 +2364,7 @@ var PomoGameModal = class extends import_obsidian4.Modal {
       syncBtn.createSpan({ text: tr("syncNow") });
       syncBtn.addEventListener("click", async () => {
         await this.host.syncSpiralNow(true);
+        await this.loadSpiralCandidates();
         this.render();
       });
       const activeLabel = this.host.getActiveTaskLabel();
@@ -1873,6 +2372,28 @@ var PomoGameModal = class extends import_obsidian4.Modal {
         durCard.createDiv({
           cls: "np-spiral-task",
           text: `${tr("activeTaskPrefix")} ${activeLabel}`
+        });
+      } else if (this.spiralCandidatesLoaded && this.spiralCandidates.length > 0 && snap.status !== "running") {
+        const pickerRow = durCard.createDiv({ cls: "np-spiral-picker" });
+        const selectEl = pickerRow.createEl("select", { cls: "np-spiral-select" });
+        selectEl.createEl("option", { value: "-1", text: tr("spiralTaskPickerDefault") });
+        this.spiralCandidates.forEach((cand, idx) => {
+          const prefix = cand.main ? "[#A] " : cand.isDoing ? "DOING · " : "";
+          const label = `${prefix}${cand.label}`;
+          selectEl.createEl("option", {
+            value: String(idx),
+            text: label.length > 36 ? `${label.slice(0, 35)}…` : label
+          });
+        });
+        const startTaskBtn = pickerRow.createEl("button", {
+          cls: "np-btn np-btn-ghost",
+          text: tr("spiralTaskStartBtn")
+        });
+        startTaskBtn.addEventListener("click", async () => {
+          const idx = Number(selectEl.value);
+          const chosen = idx >= 0 ? this.spiralCandidates[idx] ?? null : null;
+          await this.host.startSpiralWithCandidate(chosen);
+          window.setTimeout(() => this.render(), 80);
         });
       }
     } else {
@@ -1984,7 +2505,7 @@ var PomoGameModal = class extends import_obsidian4.Modal {
         const res = prestigeForCrown(data);
         if (res.ok) {
           this.lastRollEffect = null;
-          playPrestigeSound(data.settings.soundEnabled);
+          playPrestigeSound(this.host.getSoundOptions());
           this.lastBanner = { ok: true, text: tr("prestigedNotice", { crowns: data.state.crowns }) };
           await this.host.saveAndRefresh();
           this.render();
@@ -2081,6 +2602,7 @@ var PomoGameModal = class extends import_obsidian4.Modal {
         chip.disabled = !check.ok;
         chipEntries.push({ el: chip, val });
         chip.addEventListener("click", () => {
+          playChipClickSound(this.host.getSoundOptions());
           betInput.value = String(val);
           syncSelectedChip();
         });
@@ -2131,14 +2653,22 @@ var PomoGameModal = class extends import_obsidian4.Modal {
           }
           slotEls[face - 1]?.addClass("is-sweep");
           rollBtn.setText(`🎲 ${face}`);
-          playRollTickSound(data.settings.soundEnabled);
+          playRollTickSound(this.host.getSoundOptions(), i, hops);
           if (!isFinal) return;
           this.rolling = false;
           const coinsBefore = data.state.coins;
+          const rankBefore = resolveRank(coinsBefore, data.settings.rankTheme);
           const res = rollDice(data, bet, { rng: () => (targetRoll - 1) / 8 });
           if (res.ok && res.record) {
             const rec = res.record;
-            playDiceOutcomeSound(data.settings.soundEnabled, rec.multiplier);
+            const soundOpts = this.host.getSoundOptions();
+            playDiceOutcomeSound(soundOpts, rec.multiplier);
+            const rankAfter = resolveRank(rec.coinsAfter, data.settings.rankTheme);
+            if (rankAfter.tierIndex > rankBefore.tierIndex) {
+              window.setTimeout(() => playTierUpSound(soundOpts), 380);
+            } else if (rankAfter.tierIndex === rankBefore.tierIndex && rankAfter.star > rankBefore.star) {
+              window.setTimeout(() => playStarUpSound(soundOpts), 380);
+            }
             const multStr = `${rec.multiplier > 0 ? "+" : ""}${rec.multiplier}`;
             this.lastBanner = rec.appliedDelta >= 0 ? { ok: true, text: tr("rollWinBanner", { roll: rec.roll, mult: multStr, delta: rec.appliedDelta }) } : { ok: false, text: tr("rollLossBanner", { roll: rec.roll, mult: multStr, delta: rec.appliedDelta }) };
             this.lastRollEffect = {
@@ -2306,9 +2836,7 @@ var PomoGameModal = class extends import_obsidian4.Modal {
     }
   }
   renderFocusTab(root, data) {
-    const todayStart = /* @__PURE__ */ new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayMs = todayStart.getTime();
+    const todayMs = getLogicalTodayStartMs(Date.now(), this.host.getDayCutoffHour());
     let todayMins = 0;
     let todayCoins = 0;
     let todaySessions = 0;
@@ -2324,6 +2852,9 @@ var PomoGameModal = class extends import_obsidian4.Modal {
       cls: "np-focus-summary",
       text: tr("todayFocusSummary", { mins: todayMins, coins: todayCoins, sessions: todaySessions })
     });
+    if (this.host.isSpiralLinked()) {
+      summaryCard.createDiv({ cls: "np-focus-jump-hint", text: tr("clickRowToOpenJournal") });
+    }
     const logCard = root.createDiv({ cls: "np-card" });
     if (!data.state.focusHistory.length) {
       logCard.createDiv({ cls: "np-empty-log", text: tr("noFocusYet") });
@@ -2337,11 +2868,24 @@ var PomoGameModal = class extends import_obsidian4.Modal {
       hrow.createEl("th", { text: tr("colDuration") });
       hrow.createEl("th", { text: tr("colCoins") });
       const tbody = table.createEl("tbody");
+      const canJump = this.host.isSpiralLinked();
       for (const rec of data.state.focusHistory) {
         const row = tbody.createEl("tr");
+        if (canJump && rec.source !== "standalone") {
+          row.addClass("np-focus-row-link");
+          row.addEventListener("click", async () => {
+            await this.host.openSpiralTodayJournal();
+            this.close();
+          });
+        }
         row.createEl("td", { text: formatShortDate(rec.ts), cls: "np-mono" });
+        const taskTd = row.createEl("td");
+        const taskWrap = taskTd.createSpan({ cls: "np-focus-task-cell" });
+        if (rec.isMainline) {
+          taskWrap.createSpan({ cls: "np-mainline-badge", text: "[#A] 1.5×" });
+        }
         const label = rec.label || tr("untitledFocus");
-        row.createEl("td", { text: label.length > 22 ? `${label.slice(0, 21)}…` : label });
+        taskWrap.createSpan({ text: label.length > 20 ? `${label.slice(0, 19)}…` : label });
         row.createEl("td", { text: `${rec.minutes}m` });
         row.createEl("td", { text: `+${rec.coins}`, cls: "np-pos" });
       }
@@ -2544,6 +3088,7 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
   async onload() {
     this.dataModel = normalizeData(await this.loadData());
     this.timer.updateDurations(this.dataModel.settings.workMinutes, this.dataModel.settings.breakMinutes);
+    configureCustomSoundFolder(this.app, this.dataModel.settings.customSoundFolder);
     const statusEl = this.addStatusBarItem();
     this.statusBar = new PomoStatusBar(statusEl, {
       onToggleStartPause: () => this.toggleTimer(),
@@ -2622,6 +3167,17 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
   getData() {
     return this.dataModel;
   }
+  getSoundOptions() {
+    return {
+      enabled: this.dataModel.settings.soundEnabled,
+      volume: this.dataModel.settings.soundVolume,
+      profile: this.dataModel.settings.soundProfile
+    };
+  }
+  getDayCutoffHour() {
+    const api = this.isSpiralLinked() ? getNautilusSpiralApi(this.app) : null;
+    return api ? resolveSpiralDayCutoff(api) : 0;
+  }
   async saveAndRefresh() {
     await this.saveData(this.dataModel);
     this.refreshAllUi();
@@ -2638,6 +3194,33 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
       return summary?.label || "";
     }
     return this.dataModel.state.currentTaskLabel || "";
+  }
+  async getSpiralTaskCandidates() {
+    const api = this.isSpiralLinked() ? getNautilusSpiralApi(this.app) : null;
+    if (!api || typeof api.snapshot !== "function") return [];
+    const snap = await api.snapshot();
+    const defaultPath = typeof api.todayPath === "function" ? api.todayPath() : "";
+    return extractSpiralTaskCandidates(snap, defaultPath);
+  }
+  async startSpiralWithCandidate(candidate) {
+    const api = getNautilusSpiralApi(this.app);
+    if (!api || typeof api.startPomodoro !== "function") return;
+    this.cancelLocalBreakIfActive();
+    const taskSpec = candidate ? {
+      ref: {
+        path: candidate.refPath || (typeof api.todayPath === "function" ? api.todayPath() : ""),
+        key: normalizeTaskKey(candidate.label),
+        label: candidate.label
+      }
+    } : null;
+    await api.startPomodoro(null, taskSpec);
+    this.refreshAllUi();
+  }
+  async openSpiralTodayJournal() {
+    const api = getNautilusSpiralApi(this.app);
+    if (api && typeof api.openToday === "function") {
+      await api.openToday(true);
+    }
   }
   async toggleFloatingWidget() {
     this.dataModel.settings.floatingWidget = !this.dataModel.settings.floatingWidget;
@@ -2685,6 +3268,10 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
           progress
         };
       }
+      const localSnap = this.timer.getSnapshot(Date.now());
+      if (localSnap.phase === "break" && localSnap.status !== "idle") {
+        return localSnap;
+      }
       const spiralMins = resolveSpiralIdleMinutes(api, this.dataModel.settings.workMinutes);
       const totalMs = spiralMins * 6e4;
       return {
@@ -2705,22 +3292,41 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
         void api.stopPomodoro(false, { ask: true }).then(() => {
           void this.syncSpiralNow(false);
         });
-      } else if (!active && typeof api.startPomodoro === "function") {
+        return;
+      }
+      const localSnap = this.timer.getSnapshot(Date.now());
+      if (localSnap.phase === "break" && localSnap.status !== "idle") {
+        this.timer.toggleStartPause(Date.now());
+        this.refreshAllUi();
+        return;
+      }
+      if (!active && typeof api.startPomodoro === "function") {
+        this.cancelLocalBreakIfActive();
         void api.startPomodoro(null, null).then(() => this.refreshAllUi());
       }
       return;
     }
     const nextStatus = this.timer.toggleStartPause(Date.now());
     if (nextStatus === "running") {
+      playStartSound(this.getSoundOptions());
       requestDesktopNotificationPermissionIfNeeded(this.dataModel.settings.desktopNotifications);
+    } else {
+      playStopSound(this.getSoundOptions());
     }
     this.refreshAllUi();
   }
   switchPhase() {
     if (this.isSpiralLinked()) {
+      const localSnap = this.timer.getSnapshot(Date.now());
+      if (localSnap.phase === "break" && localSnap.status !== "idle") {
+        this.cancelLocalBreakIfActive();
+        this.refreshAllUi();
+        return;
+      }
       this.openGameModal();
       return;
     }
+    const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
     const partial = this.timer.switchPhase(Date.now());
     if (partial && partial.elapsedMinutes >= 1) {
       const gained = awardFocus(this.dataModel, {
@@ -2728,6 +3334,8 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
         completedSession: false
       });
       if (gained > 0) {
+        const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+        this.playFocusOrRankCue(rankBefore, rankAfter, true);
         new import_obsidian5.Notice(tr("partialWorkNotice", { coins: gained }));
         void this.saveData(this.dataModel);
       }
@@ -2735,7 +3343,15 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
     this.refreshAllUi();
   }
   resetTimer() {
-    if (this.isSpiralLinked()) return;
+    if (this.isSpiralLinked()) {
+      const localSnap = this.timer.getSnapshot(Date.now());
+      if (localSnap.phase === "break" && localSnap.status !== "idle") {
+        this.cancelLocalBreakIfActive();
+        this.refreshAllUi();
+      }
+      return;
+    }
+    const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
     const partial = this.timer.reset(Date.now());
     if (partial && partial.elapsedMinutes >= 1) {
       const gained = awardFocus(this.dataModel, {
@@ -2743,6 +3359,8 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
         completedSession: false
       });
       if (gained > 0) {
+        const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+        this.playFocusOrRankCue(rankBefore, rankAfter, true);
         new import_obsidian5.Notice(tr("partialWorkNotice", { coins: gained }));
         void this.saveData(this.dataModel);
       }
@@ -2770,7 +3388,7 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
     this.activeModal = modal;
     modal.open();
   }
-  async syncSpiralNow(showNotice = false) {
+  async syncSpiralNow(showNotice = false, opts = {}) {
     if (this.dataModel.settings.dataSource === "standalone") return 0;
     const api = getNautilusSpiralApi(this.app);
     if (!api) return 0;
@@ -2779,6 +3397,15 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
     const dayCutoffHour = resolveSpiralDayCutoff(api);
     const todayKey = resolveSpiralTodayKey(api);
     const needBaseline = !this.dataModel.state.spiralSync.baselineInitialized;
+    let snap = null;
+    if (typeof api.snapshot === "function") {
+      try {
+        snap = await api.snapshot();
+      } catch {
+        snap = null;
+      }
+    }
+    const mainlineLabels = collectMainlineLabelsFromSnapshot(snap);
     const delta = computeSpiralSyncDelta({
       mode,
       state,
@@ -2786,28 +3413,79 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
       workMinutes: this.dataModel.settings.workMinutes,
       syncState: this.dataModel.state.spiralSync,
       initializeBaselineOnly: needBaseline,
-      todayKey
+      todayKey,
+      mainlineLabels,
+      mainlineBonusEnabled: this.dataModel.settings.spiralMainlineBonus
     });
     this.dataModel.state.spiralSync = delta.nextSyncState;
-    if (delta.coinsDelta > 0 || delta.ticketsDelta > 0 || delta.sessionsDelta > 0) {
-      this.dataModel.state.coins += delta.coinsDelta;
-      this.dataModel.state.totalFocusCoins += delta.coinsDelta;
+    const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+    let totalAddedCoins = delta.coinsDelta;
+    let totalAddedTickets = delta.ticketsDelta;
+    const clearReward = checkMainlineClearReward({
+      todayKey,
+      mainSummary: snap?.main,
+      syncState: this.dataModel.state.spiralSync,
+      enabled: !needBaseline && this.dataModel.settings.spiralMainlineBonus
+    });
+    if (clearReward.awarded) {
+      this.dataModel.state.spiralSync = clearReward.nextSyncState;
+      totalAddedCoins += clearReward.coinsDelta;
+      totalAddedTickets += clearReward.ticketsDelta;
+      recordFocusSession(this.dataModel, {
+        minutes: 0,
+        coinsOverride: clearReward.coinsDelta,
+        completedSession: false,
+        label: "[#A] Mainline Daily Clear",
+        source: mode,
+        isMainline: true,
+        bonusCoins: clearReward.coinsDelta
+      });
+    }
+    for (const item of delta.focusItems) {
+      recordFocusSession(this.dataModel, {
+        ts: item.ts,
+        minutes: item.minutes,
+        coinsOverride: item.coins,
+        completedSession: item.completed,
+        label: item.label,
+        source: mode,
+        isMainline: item.isMainline,
+        bonusCoins: item.bonusCoins
+      });
+    }
+    if (totalAddedCoins > 0 || totalAddedTickets > 0 || delta.sessionsDelta > 0) {
+      this.dataModel.state.coins += totalAddedCoins;
+      this.dataModel.state.totalFocusCoins += totalAddedCoins;
       this.dataModel.state.totalFocusMinutes += delta.focusMinutesDelta;
-      this.dataModel.state.tickets += delta.ticketsDelta;
+      this.dataModel.state.tickets += totalAddedTickets;
       this.dataModel.state.completedSessions += delta.sessionsDelta;
-      if (delta.focusMinutesDelta > 0) {
-        recordFocusSession(this.dataModel, {
-          minutes: delta.focusMinutesDelta,
-          completedSession: delta.sessionsDelta > 0,
-          label: mode === "spiral-pomodoro" ? "Nautilus Spiral · Pomodoro" : "Nautilus Spiral · Focus",
-          source: mode
-        });
+      const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+      const soundOpts = this.getSoundOptions();
+      if (opts.fromPomodoroCompletion) {
+        const delayMs = api.isPomodoroModalOpen?.() ? 900 : 350;
+        window.setTimeout(() => {
+          this.playFocusOrRankCue(rankBefore, rankAfter, true);
+        }, delayMs);
+      } else {
+        this.playFocusOrRankCue(rankBefore, rankAfter, false);
+      }
+      if (opts.fromPomodoroCompletion && delta.sessionsDelta > 0 && this.dataModel.settings.spiralAutoBreak) {
+        this.startLocalBreak();
       }
       await this.saveAndRefresh();
-      if (showNotice) {
-        new import_obsidian5.Notice(tr("syncedNotice", { coins: delta.coinsDelta }));
+      if (clearReward.awarded) {
+        new import_obsidian5.Notice(
+          tr("mainlineClearNotice", {
+            coins: clearReward.coinsDelta,
+            tickets: clearReward.ticketsDelta
+          }),
+          6e3
+        );
+      } else if (showNotice && delta.coinsDelta > 0) {
+        const msg = delta.bonusCoinsDelta > 0 ? tr("syncedBonusNotice", { coins: delta.coinsDelta, bonus: delta.bonusCoinsDelta }) : tr("syncedNotice", { coins: delta.coinsDelta });
+        new import_obsidian5.Notice(msg, 4500);
       }
-      return delta.coinsDelta;
+      return totalAddedCoins;
     }
     if (delta.didInitializeBaseline) {
       await this.saveAndRefresh();
@@ -2822,29 +3500,46 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
     if (!api) return 0;
     const todayKey = resolveSpiralTodayKey(api);
     if (!todayKey) return 0;
+    let snap = null;
+    if (typeof api.snapshot === "function") {
+      try {
+        snap = await api.snapshot();
+      } catch {
+        snap = null;
+      }
+    }
     const delta = importTodayFocus({
       mode: this.dataModel.settings.dataSource,
       state: api.getState?.(),
       dayCutoffHour: resolveSpiralDayCutoff(api),
       workMinutes: this.dataModel.settings.workMinutes,
       syncState: this.dataModel.state.spiralSync,
-      todayKey
+      todayKey,
+      mainlineLabels: collectMainlineLabelsFromSnapshot(snap),
+      mainlineBonusEnabled: this.dataModel.settings.spiralMainlineBonus
     });
     this.dataModel.state.spiralSync = delta.nextSyncState;
     if (delta.coinsDelta > 0 || delta.ticketsDelta > 0 || delta.sessionsDelta > 0) {
+      const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
       this.dataModel.state.coins += delta.coinsDelta;
       this.dataModel.state.totalFocusCoins += delta.coinsDelta;
       this.dataModel.state.totalFocusMinutes += delta.focusMinutesDelta;
       this.dataModel.state.tickets += delta.ticketsDelta;
       this.dataModel.state.completedSessions += delta.sessionsDelta;
-      if (delta.focusMinutesDelta > 0) {
+      for (const item of delta.focusItems) {
         recordFocusSession(this.dataModel, {
-          minutes: delta.focusMinutesDelta,
-          completedSession: delta.sessionsDelta > 0,
-          label: "Nautilus Spiral (Today Import)",
-          source: this.dataModel.settings.dataSource
+          ts: item.ts,
+          minutes: item.minutes,
+          coinsOverride: item.coins,
+          completedSession: item.completed,
+          label: item.label,
+          source: this.dataModel.settings.dataSource,
+          isMainline: item.isMainline,
+          bonusCoins: item.bonusCoins
         });
       }
+      const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+      this.playFocusOrRankCue(rankBefore, rankAfter, true);
       await this.saveAndRefresh();
       new import_obsidian5.Notice(tr("importedTodayNotice", { coins: delta.coinsDelta }));
     } else {
@@ -2862,21 +3557,58 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
     }
     await this.saveAndRefresh();
   }
+  startLocalBreak() {
+    this.timer.reset(Date.now());
+    if (this.timer.getSnapshot(Date.now()).phase !== "break") {
+      this.timer.switchPhase(Date.now());
+    }
+    this.timer.toggleStartPause(Date.now());
+    new import_obsidian5.Notice(tr("spiralAutoBreakNotice", { mins: this.dataModel.settings.breakMinutes }), 5e3);
+  }
+  cancelLocalBreakIfActive() {
+    const snap = this.timer.getSnapshot(Date.now());
+    if (snap.phase === "break" || snap.status !== "idle") {
+      this.timer.reset(Date.now());
+      if (this.timer.getSnapshot(Date.now()).phase !== "work") {
+        this.timer.switchPhase(Date.now());
+      }
+    }
+  }
+  playFocusOrRankCue(rankBefore, rankAfter, playCoinWhenSameRank) {
+    const soundOpts = this.getSoundOptions();
+    if (rankAfter.tierIndex > rankBefore.tierIndex) {
+      playTierUpSound(soundOpts);
+    } else if (rankAfter.tierIndex === rankBefore.tierIndex && rankAfter.star > rankBefore.star) {
+      playStarUpSound(soundOpts);
+    } else if (playCoinWhenSameRank) {
+      playCoinSound(soundOpts);
+    }
+  }
   onTick() {
+    const nowMs = Date.now();
+    const soundOpts = this.getSoundOptions();
     if (!this.isSpiralLinked()) {
       this.wasSpiralActive = false;
-      const nowMs = Date.now();
       const done = this.timer.tick(nowMs);
       if (done) {
-        playCompleteSound(this.dataModel.settings.soundEnabled);
         this.statusBar?.triggerCompletePulse();
         this.floatingPill?.triggerCompletePulse();
         if (done.completedPhase === "work") {
+          const rankBefore = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
           const gained = awardFocus(this.dataModel, {
             minutes: done.elapsedMinutes,
             completedSession: true,
             ts: nowMs
           });
+          const rankAfter = resolveRank(this.dataModel.state.coins, this.dataModel.settings.rankTheme);
+          playCompleteSound(soundOpts);
+          if (rankAfter.tierIndex > rankBefore.tierIndex) {
+            window.setTimeout(() => playTierUpSound(soundOpts), 360);
+          } else if (rankAfter.tierIndex === rankBefore.tierIndex && rankAfter.star > rankBefore.star) {
+            window.setTimeout(() => playStarUpSound(soundOpts), 360);
+          } else {
+            window.setTimeout(() => playCoinSound(soundOpts), 360);
+          }
           const msg = tr("pomoWorkDoneNotice", { coins: gained });
           new import_obsidian5.Notice(msg, 6e3);
           sendDesktopNotification(this.dataModel.settings.desktopNotifications, tr("pluginName"), msg);
@@ -2895,6 +3627,7 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
           void this.saveAndRefresh();
           return;
         } else {
+          playCompleteSound(soundOpts);
           const msg = tr("pomoBreakDoneNotice");
           new import_obsidian5.Notice(msg, 5e3);
           sendDesktopNotification(this.dataModel.settings.desktopNotifications, tr("pluginName"), msg);
@@ -2902,13 +3635,27 @@ var NautilusPomoPlugin = class extends import_obsidian5.Plugin {
       }
     } else {
       const api = getNautilusSpiralApi(this.app);
-      const active = Boolean(api?.getPomodoroSummary?.(Date.now()));
+      const active = Boolean(api?.getPomodoroSummary?.(nowMs));
       if (this.wasSpiralActive && !active) {
         this.statusBar?.triggerCompletePulse();
         this.floatingPill?.triggerCompletePulse();
-        void this.syncSpiralNow(true);
+        void this.syncSpiralNow(true, { fromPomodoroCompletion: true });
       }
       this.wasSpiralActive = active;
+      if (!active) {
+        const localSnap = this.timer.getSnapshot(nowMs);
+        if (localSnap.phase === "break" && localSnap.status === "running") {
+          const breakDone = this.timer.tick(nowMs);
+          if (breakDone) {
+            playCompleteSound(soundOpts);
+            this.statusBar?.triggerCompletePulse();
+            this.floatingPill?.triggerCompletePulse();
+            const msg = tr("pomoBreakDoneNotice");
+            new import_obsidian5.Notice(msg, 5e3);
+            sendDesktopNotification(this.dataModel.settings.desktopNotifications, tr("pluginName"), msg);
+          }
+        }
+      }
     }
     this.refreshStatusBar();
   }
@@ -3013,10 +3760,24 @@ var NautilusPomoSettingTab = class extends import_obsidian5.PluginSettingTab {
         this.display();
       })
     );
-    if (data.settings.dataSource !== "standalone" && this.plugin.isSpiralLinked()) {
-      new import_obsidian5.Setting(containerEl).setName(tr("settingImportToday")).setDesc(tr("settingImportTodayDesc")).addButton(
-        (btn) => btn.setButtonText(tr("btnImportToday")).onClick(async () => {
-          await this.plugin.importSpiralToday();
+    if (data.settings.dataSource !== "standalone") {
+      if (this.plugin.isSpiralLinked()) {
+        new import_obsidian5.Setting(containerEl).setName(tr("settingImportToday")).setDesc(tr("settingImportTodayDesc")).addButton(
+          (btn) => btn.setButtonText(tr("btnImportToday")).onClick(async () => {
+            await this.plugin.importSpiralToday();
+          })
+        );
+      }
+      new import_obsidian5.Setting(containerEl).setName(tr("settingSpiralMainlineBonus")).setDesc(tr("settingSpiralMainlineBonusDesc")).addToggle(
+        (tog) => tog.setValue(data.settings.spiralMainlineBonus).onChange(async (val) => {
+          data.settings.spiralMainlineBonus = val;
+          await this.plugin.saveAndRefresh();
+        })
+      );
+      new import_obsidian5.Setting(containerEl).setName(tr("settingSpiralAutoBreak")).setDesc(tr("settingSpiralAutoBreakDesc")).addToggle(
+        (tog) => tog.setValue(data.settings.spiralAutoBreak).onChange(async (val) => {
+          data.settings.spiralAutoBreak = val;
+          await this.plugin.saveAndRefresh();
         })
       );
     }
@@ -3055,6 +3816,25 @@ var NautilusPomoSettingTab = class extends import_obsidian5.PluginSettingTab {
     new import_obsidian5.Setting(containerEl).setName(tr("settingSound")).setDesc(tr("settingSoundDesc")).addToggle(
       (tog) => tog.setValue(data.settings.soundEnabled).onChange(async (val) => {
         data.settings.soundEnabled = val;
+        await this.plugin.saveAndRefresh();
+      })
+    );
+    new import_obsidian5.Setting(containerEl).setName(tr("settingSoundVolume")).setDesc(tr("settingSoundVolumeDesc")).addSlider(
+      (sl) => sl.setLimits(0, 100, 5).setValue(data.settings.soundVolume).setDynamicTooltip().onChange(async (val) => {
+        data.settings.soundVolume = val;
+        await this.plugin.saveAndRefresh();
+      })
+    );
+    new import_obsidian5.Setting(containerEl).setName(tr("settingSoundProfile")).setDesc(tr("settingSoundProfileDesc")).addDropdown(
+      (dd) => dd.addOption("soft", tr("optProfileSoft")).addOption("arcade", tr("optProfileArcade")).setValue(data.settings.soundProfile).onChange(async (val) => {
+        data.settings.soundProfile = val;
+        await this.plugin.saveAndRefresh();
+      })
+    );
+    new import_obsidian5.Setting(containerEl).setName(tr("settingCustomSoundFolder")).setDesc(tr("settingCustomSoundFolderDesc")).addText(
+      (txt) => txt.setPlaceholder("Assets/PomoSounds").setValue(data.settings.customSoundFolder).onChange(async (val) => {
+        data.settings.customSoundFolder = val.trim().replace(/\/+$/, "");
+        configureCustomSoundFolder(this.app, data.settings.customSoundFolder);
         await this.plugin.saveAndRefresh();
       })
     );

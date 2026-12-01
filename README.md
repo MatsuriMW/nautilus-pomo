@@ -1,28 +1,29 @@
 # Nautilus Pomo
 
-Minimalist status-bar Pomodoro timer for Obsidian with a ladder rank, prestige crowns, and an 8-sided dice game. Works standalone out of the box, or syncs read-only with **Nautilus Spiral** (`pomodoroHistory` and `workLog`).
+Minimalist status-bar Pomodoro timer for Obsidian with a ladder rank, prestige crowns, and an 8-sided dice game. Works standalone out of the box, or syncs read-only with **Nautilus Spiral** (`pomodoroHistory`, `workLog`, `[#A]` mainlines, and `dayCutoff`).
 
 ---
 
 ## Features
 
-- **Minimalist Status Bar Pill + Optional Floating Mini Pill**: Live SVG progress ring, countdown (`MM:SS`), coin balance, and optional rank badge (`isDesktopOnly: false`, works on desktop and mobile). Toggle a draggable floating mini pill (`📌`) so the timer never disappears from view.
+- **Minimalist Status Bar Pill + Optional Floating Mini Pill**: Live SVG progress ring, countdown (`MM:SS`), gold coin balance, and rank crest (`isDesktopOnly: false`). Toggle a draggable frosted-glass floating mini pill (`📌`) so the timer never disappears from view.
   - **Click timer**: Start / Pause (or start/stop Nautilus Spiral Pomodoro when linked)
   - **Click coins/rank**: Open Game Modal directly
   - **Right-click**: Switch Work / Break (`Ctrl/Cmd+Click` opens Game Modal)
   - **Shift + Click**: Reset timer (logs partial focus ≥ 1m)
-- **Completion Alerts**: Subtle Web Audio cues, status-bar/pill completion pulse, and optional system **Desktop Notifications** when leaving the Obsidian window.
-- **Task Binding, Focus Log & Optional Daily Note Write-Back**: Set a current focus task in Standalone mode, review past sessions in the **🍅 Focus Log** tab, and optionally append `- 🍅 HH:MM–HH:MM · Xm` to today's existing Daily Note.
-- **Rank Ladder & Prestige**: Earn **1 coin per minute** of focus. Climb 8 tiers (`Herald` → `Immortal`, or `Spark` → `Zenith` in Minimalist theme) with clear promotion ranges, then **Prestige for a Crown 👑** at `8,500+` coins.
+- **Completion Alerts & Refined Acoustic Engine**:
+  - Lowpass-filtered Web Audio cues (`Soft` / `Arcade` profiles, `0–100%` volume slider) for timer start/stop, ascending 12-hop ratchet ticks, metallic coin clinks, warm muted big-loss thud, star-up / tier-up / prestige fanfares, plus optional custom `.wav/.mp3/.ogg` sample folder overrides.
+  - Status-bar/pill completion pulse and optional system **Desktop Notifications**.
+- **Task Binding, Focus Log & Optional Daily Note Write-Back**: Set a current focus task in Standalone mode, review past sessions in **🍅 Focus Log** (aligned to Spiral's `dayCutoff`), and optionally append `- 🍅 HH:MM–HH:MM · Xm` to today's existing Daily Note.
+- **Rank Ladder & Prestige**: Earn **1 coin per minute** of focus. Climb 8 color-coded tiers (`Herald` → `Immortal`, or `Spark` → `Zenith`) with promotion ranges, then **Prestige for a Crown 👑** at `8,500+` coins.
 - **8-Sided Dice, Stats Strip & Leverage Trend**:
-  - Multipliers: `1: -4x`, `2: -2x`, `3: -1x`, `4: -0.5x`, `5: +0.5x`, `6: +1x`, `7: +2x`, `8: +4x`.
-  - **Balanced Mode (Default)**: 1 completed focus session = 1 dice ticket; max bet capped at **25%** of your coins to keep productivity ahead of gambling.
-  - **Classic Mode (Optional)**: Unlimited rolls and up to **100% all-in**, matching the original PomoGame vibe.
-  - Roll stats summary (`Rolls / Win Rate / Best & Worst / Streak`), SVG **Leverage Trend** chart, roll history, and `Focus +X / Dice ±Y` breakdown.
-- **Optional Nautilus Spiral Integration (Read-Only)**:
-  - **Standalone (Default)**: Built-in wall-clock Pomodoro timer.
-  - **Nautilus Spiral · Pomodoro**: Mirrors Nautilus Spiral's active timer and settles completed/interrupted Pomodoros without running two timers.
-  - **Nautilus Spiral · All Focus**: Merges completed Pomodoros and human `DOING` (`workLog`) intervals with zero double-counting, while ignoring `🤖` AI agent sessions.
+  - 8-slot odds strip (`1: -4x` … `8: +4x`) with decelerating 12-hop sweep animation (`Enter` to roll), stats strip (`Rolls / Win Rate / Best & Worst / Streak`), and dual-color positive/negative SVG area chart with instant hover tooltips.
+  - **Balanced Mode (Default)**: 1 completed focus session = 1 dice ticket; max bet capped at **25%** of coins.
+  - **Classic Mode (Optional)**: Unlimited rolls and up to **100% all-in**.
+- **Deep Nautilus Spiral Integration (Read-Only)**:
+  - **Nautilus Spiral · Pomodoro** & **All Focus**: Zero-double-counting sync ignoring `🤖` AI agent sessions, preserving real task names in Focus Log (click any row to jump to today's journal).
+  - **`[#A]` Mainline 1.5× Bonus & Clear Chest**: Earn `1.5×` coins on `[#A]` mainline tasks plus a daily `+30 coins / +1 ticket` chest when all mainlines are completed.
+  - **In-Modal Task Picker & Auto-Break**: Pick an Up Next task directly from the modal when idle, automatically enter a local break countdown after Spiral Pomodoros, and avoid audio/modal collisions with Spiral.
 
 ---
 
@@ -52,7 +53,6 @@ Minimalist status-bar Pomodoro timer for Obsidian with a ladder rank, prestige c
 ## 简介（中文）
 
 一款极简的 Obsidian 状态栏番茄钟 + 轻度天梯/掷骰子游戏插件：
-- **不打扰也不消失**：平时只在状态栏占一个极简圆环 + 倒计时 + 硬币数；支持点 `📌` 开启可拖拽悬浮迷你胶囊，并提供桌面系统通知 + 状态栏到点脉冲提醒。
-- **任务绑定与专注流水**：独立模式支持填写当前专注任务、查看 **🍅 专注记录**，并可选将完成的专注写回今日已存在的日记；**🎲 掷骰战绩** 提供胜率、连胜、最大盈亏统计与纯 SVG 倍率走势图。
-- **默认防反噬**：节制模式（Balanced）下每完成 1 轮专注获得 1 张骰子券、单把最高下注 25%；也可在设置中切回可无限梭哈的 Classic 模式。
-- **可选联动螺旋日程（Nautilus Spiral）**：支持「仅同步螺旋番茄钟」或「全量专注（Pomodoro + 人类 DOING 工时，自动剔除 🤖 AI 会话并合并重叠区间防重复发币）」。
+- **不打扰也不消失**：状态栏极简圆环 + 倒计时 + 矢量硬币，支持一键 `📌` 开启可拖拽毛玻璃悬浮胶囊、系统桌面通知与脉冲高亮。
+- **螺旋日程深度联动（只读零侵入）**：支持「仅番茄钟」与「全量专注（自动合并重叠并剔除 🤖 AI 会话）」，新增 **`[#A]` 主线 1.5× 硬币加成与每日通关宝箱**、弹窗内直选螺旋待办开干、螺旋番茄钟结束后自动进入本地休息、Focus Log 保留真实任务名并支持点击跳回今日日记、自动对齐螺旋 `dayCutoff` 日界线。
+- **声学精修引擎**：低通滤波去毛刺 + 12 跳逐格升调棘轮停针 + 金属硬币落袋 + 温润低频大失败钝敲 + 升星/升段专属提示音，支持主音量滑块、Soft/Arcade 音色切换，以及 Vault 本地自定义采样文件夹覆盖。

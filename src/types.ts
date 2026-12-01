@@ -1,6 +1,7 @@
 export type DataSourceMode = "standalone" | "spiral-pomodoro" | "spiral-all";
 export type GameMode = "balanced" | "classic";
 export type RankThemeId = "classic" | "minimalist";
+export type SoundProfile = "soft" | "arcade";
 export type TimerPhase = "work" | "break";
 export type TimerStatus = "idle" | "running" | "paused";
 
@@ -21,6 +22,8 @@ export interface FocusRecord {
   label: string;
   completed: boolean;
   source: DataSourceMode;
+  isMainline?: boolean;
+  bonusCoins?: number;
 }
 
 export interface FloatingPos {
@@ -35,6 +38,7 @@ export interface SpiralSyncState {
   syncedDayMinutes: Record<string, number>;
   syncedNonPomoMinutes: Record<string, number>;
   ticketBucketMinutes: number;
+  claimedMainlineDays: string[];
 }
 
 export interface PomoGameSettings {
@@ -44,10 +48,15 @@ export interface PomoGameSettings {
   dataSource: DataSourceMode;
   rankTheme: RankThemeId;
   soundEnabled: boolean;
+  soundVolume: number;
+  soundProfile: SoundProfile;
+  customSoundFolder: string;
   desktopNotifications: boolean;
   showRankInStatusBar: boolean;
   floatingWidget: boolean;
   writeToDailyNote: boolean;
+  spiralAutoBreak: boolean;
+  spiralMainlineBonus: boolean;
 }
 
 export interface PomoGameState {
@@ -79,6 +88,7 @@ export function createEmptySpiralSyncState(): SpiralSyncState {
     syncedDayMinutes: {},
     syncedNonPomoMinutes: {},
     ticketBucketMinutes: 0,
+    claimedMainlineDays: [],
   };
 }
 
@@ -92,10 +102,15 @@ export function createDefaultData(): PomoGameData {
       dataSource: "standalone",
       rankTheme: "classic",
       soundEnabled: true,
+      soundVolume: 75,
+      soundProfile: "soft",
+      customSoundFolder: "",
       desktopNotifications: true,
       showRankInStatusBar: true,
       floatingWidget: false,
       writeToDailyNote: false,
+      spiralAutoBreak: true,
+      spiralMainlineBonus: true,
     },
     state: {
       coins: 0,
@@ -133,10 +148,19 @@ export function normalizeData(raw: unknown): PomoGameData {
       base.settings.rankTheme = s.rankTheme;
     }
     if (typeof s.soundEnabled === "boolean") base.settings.soundEnabled = s.soundEnabled;
+    base.settings.soundVolume = clampInt(s.soundVolume, 0, 100, base.settings.soundVolume);
+    if (s.soundProfile === "soft" || s.soundProfile === "arcade") {
+      base.settings.soundProfile = s.soundProfile;
+    }
+    if (typeof s.customSoundFolder === "string") {
+      base.settings.customSoundFolder = s.customSoundFolder.trim().replace(/\/+$/, "");
+    }
     if (typeof s.desktopNotifications === "boolean") base.settings.desktopNotifications = s.desktopNotifications;
     if (typeof s.showRankInStatusBar === "boolean") base.settings.showRankInStatusBar = s.showRankInStatusBar;
     if (typeof s.floatingWidget === "boolean") base.settings.floatingWidget = s.floatingWidget;
     if (typeof s.writeToDailyNote === "boolean") base.settings.writeToDailyNote = s.writeToDailyNote;
+    if (typeof s.spiralAutoBreak === "boolean") base.settings.spiralAutoBreak = s.spiralAutoBreak;
+    if (typeof s.spiralMainlineBonus === "boolean") base.settings.spiralMainlineBonus = s.spiralMainlineBonus;
   }
 
   if (src.state && typeof src.state === "object") {
@@ -196,6 +220,9 @@ export function normalizeData(raw: unknown): PomoGameData {
         }
       }
       base.state.spiralSync.ticketBucketMinutes = nonNegInt(sp.ticketBucketMinutes, 0);
+      if (Array.isArray(sp.claimedMainlineDays)) {
+        base.state.spiralSync.claimedMainlineDays = sp.claimedMainlineDays.filter((x): x is string => typeof x === "string");
+      }
     }
   }
 

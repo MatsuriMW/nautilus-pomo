@@ -2,7 +2,10 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createEmptySpiralSyncState } from "../src/types.ts";
 import {
+  checkMainlineClearReward,
+  collectMainlineLabelsFromSnapshot,
   computeSpiralSyncDelta,
+  extractSpiralTaskCandidates,
   importTodayFocus,
   mergeIntervals,
   msSpanToDayMinutes,
@@ -235,5 +238,76 @@ describe("Nautilus Spiral bridge", () => {
     });
     assert.equal(afterNewWork.coinsDelta, 30);
     assert.equal(afterNewWork.ticketsDelta, 1);
+  });
+
+  it("applies 1.5x mainline bonus, preserves real task labels, and awards daily clear chest once", () => {
+    const startMs = new Date(2026, 11, 1, 15, 0, 0).getTime();
+    const endMs = startMs + 20 * 60_000;
+
+    const snap = {
+      journal: "日记/2026_12_01.md",
+      main: {
+        done: 1,
+        total: 1,
+        tasks: [{ label: "Ship v1 release", state: "done" }],
+      },
+      doing: [{ label: "🤖 AI background task", main: false }],
+      todo: {
+        rows: [
+          { label: "🤖 Auto agent task", ref: "10:日记/2026_12_01.md" },
+          { label: "[#A] Write launch post", ref: "12:日记/2026_12_01.md" },
+        ],
+      },
+    };
+
+    const candidates = extractSpiralTaskCandidates(snap);
+    assert.equal(candidates.length, 1);
+    assert.equal(candidates[0].label, "[#A] Write launch post");
+    assert.equal(candidates[0].main, true);
+
+    const mainlineLabels = collectMainlineLabelsFromSnapshot(snap);
+    const baseline = createEmptySpiralSyncState();
+    baseline.baselineInitialized = true;
+
+    const syncRes = computeSpiralSyncDelta({
+      mode: "spiral-pomodoro",
+      state: {
+        pomodoroHistory: {
+          "2026-12-01": [{ start: startMs, end: endMs, minutes: 20, label: "Ship v1 release" }],
+        },
+      },
+      dayCutoffHour: 0,
+      workMinutes: 25,
+      syncState: baseline,
+      todayKey: "2026-12-01",
+      mainlineLabels,
+      mainlineBonusEnabled: true,
+    });
+
+    assert.equal(syncRes.coinsDelta, 30);
+    assert.equal(syncRes.bonusCoinsDelta, 10);
+    assert.equal(syncRes.focusItems.length, 1);
+    assert.equal(syncRes.focusItems[0].label, "Ship v1 release");
+    assert.equal(syncRes.focusItems[0].isMainline, true);
+
+    // Daily clear chest awards once per day
+    const clear1 = checkMainlineClearReward({
+      todayKey: "2026-12-01",
+      mainSummary: snap.main,
+      syncState: syncRes.nextSyncState,
+      enabled: true,
+    });
+    assert.equal(clear1.awarded, true);
+    assert.equal(clear1.coinsDelta, 30);
+    assert.equal(clear1.ticketsDelta, 1);
+
+    const clear2 = checkMainlineClearReward({
+      todayKey: "2026-12-01",
+      mainSummary: snap.main,
+      syncState: clear1.nextSyncState,
+      enabled: true,
+    });
+    assert.equal(clear2.awarded, false);
+    assert.equal(clear2.coinsDelta, 0);
   });
 });

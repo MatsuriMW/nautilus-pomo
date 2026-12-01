@@ -1,4 +1,6 @@
 import { Modal, Notice, type App } from "obsidian";
+import type { SpiralTaskCandidate } from "../bridge/nautilus-spiral.ts";
+import { getLogicalTodayStartMs } from "../engine/day-boundary.ts";
 import {
   DICE_MULTIPLIERS,
   canRollDice,
@@ -10,9 +12,17 @@ import {
 import { formatRankLabel, getRankLadder, resolveRank } from "../engine/ranks.ts";
 import { formatCountdown, type TimerSnapshot } from "../engine/timer.ts";
 import { isZhLocale, tr } from "../i18n.ts";
-import type { PomoGameData, RollRecord } from "../types.ts";
+import type { PomoGameData } from "../types.ts";
 import { attachLucide, createCoinSvg, createCrownSvg, createRankCrestSvg } from "./icons.ts";
-import { playDiceOutcomeSound, playPrestigeSound, playRollTickSound } from "./sound.ts";
+import {
+  playChipClickSound,
+  playDiceOutcomeSound,
+  playPrestigeSound,
+  playRollTickSound,
+  playStarUpSound,
+  playTierUpSound,
+  type SoundOptions,
+} from "./sound.ts";
 import { renderLeverageTrendSvg } from "./trend-chart.ts";
 
 export interface GameModalHost {
@@ -20,8 +30,13 @@ export interface GameModalHost {
   saveAndRefresh(): Promise<void>;
   getTimerSnapshot(): TimerSnapshot;
   getActiveTaskLabel(): string;
+  getDayCutoffHour(): number;
+  getSoundOptions(): SoundOptions;
   isSpiralLinked(): boolean;
   isSpiralModeSelected(): boolean;
+  getSpiralTaskCandidates(): Promise<SpiralTaskCandidate[]>;
+  startSpiralWithCandidate(candidate: SpiralTaskCandidate | null): Promise<void>;
+  openSpiralTodayJournal(): Promise<void>;
   syncSpiralNow(showNotice?: boolean): Promise<number>;
   updateDurations(workMinutes: number, breakMinutes: number): Promise<void>;
   toggleTimer(): void;
@@ -33,6 +48,8 @@ export class PomoGameModal extends Modal {
   private viewMode: "main" | "log" = "main";
   private logTab: "rolls" | "focus" = "rolls";
   private ladderExpanded = false;
+  private spiralCandidates: SpiralTaskCandidate[] = [];
+  private spiralCandidatesLoaded = false;
   private lastBanner: { ok: boolean; text: string } | null = null;
   private lastRollEffect: {
     roll: number;
@@ -56,6 +73,9 @@ export class PomoGameModal extends Modal {
   onOpen(): void {
     this.modalEl.addClass("np-game-modal");
     this.render();
+    if (this.host.isSpiralLinked()) {
+      void this.loadSpiralCandidates();
+    }
     this.modalTickInterval = window.setInterval(() => {
       if (this.countdownEl) {
         const snap = this.host.getTimerSnapshot();
@@ -91,6 +111,18 @@ export class PomoGameModal extends Modal {
     this.render();
   }
 
+  private async loadSpiralCandidates(): Promise<void> {
+    try {
+      this.spiralCandidates = await this.host.getSpiralTaskCandidates();
+      this.spiralCandidatesLoaded = true;
+      if (!this.rolling && this.viewMode === "main") {
+        this.render();
+      }
+    } catch {
+      this.spiralCandidatesLoaded = true;
+    }
+  }
+
   private clearSweepTimers(): void {
     for (const id of this.sweepTimeouts) {
       window.clearTimeout(id);
@@ -115,7 +147,7 @@ export class PomoGameModal extends Modal {
     const useZh = isZhLocale();
     const rank = resolveRank(data.state.coins, data.settings.rankTheme);
 
-    // Header bar (right-padded to avoid Obsidian's close button)
+    // Header bar
     const header = root.createDiv({ cls: "np-modal-header" });
     const titleWrap = header.createDiv({ cls: "np-modal-title-wrap" });
     attachLucide(titleWrap, "dices", "np-lucide-title");
@@ -155,7 +187,7 @@ export class PomoGameModal extends Modal {
       });
     }
 
-    // Card 1: Durations / Spiral link + Task binding
+    // Card 1: Durations / Spiral link + Task picker
     const durCard = root.createDiv({ cls: "np-card" });
     if (this.host.isSpiralLinked()) {
       const linkRow = durCard.createDiv({ cls: "np-spiral-row" });
@@ -168,6 +200,7 @@ export class PomoGameModal extends Modal {
       syncBtn.createSpan({ text: tr("syncNow") });
       syncBtn.addEventListener("click", async () => {
         await this.host.syncSpiralNow(true);
+        await this.loadSpiralCandidates();
         this.render();
       });
 
@@ -176,6 +209,28 @@ export class PomoGameModal extends Modal {
         durCard.createDiv({
           cls: "np-spiral-task",
           text: `${tr("activeTaskPrefix")} ${activeLabel}`,
+        });
+      } else if (this.spiralCandidatesLoaded && this.spiralCandidates.length > 0 && snap.status !== "running") {
+        const pickerRow = durCard.createDiv({ cls: "np-spiral-picker" });
+        const selectEl = pickerRow.createEl("select", { cls: "np-spiral-select" });
+        selectEl.createEl("option", { value: "-1", text: tr("spiralTaskPickerDefault") });
+        this.spiralCandidates.forEach((cand, idx) => {
+          const prefix = cand.main ? "[#A] " : cand.isDoing ? "DOING · " : "";
+          const label = `${prefix}${cand.label}`;
+          selectEl.createEl("option", {
+            value: String(idx),
+            text: label.length > 36 ? `${label.slice(0, 35)}…` : label,
+          });
+        });
+        const startTaskBtn = pickerRow.createEl("button", {
+          cls: "np-btn np-btn-ghost",
+          text: tr("spiralTaskStartBtn"),
+        });
+        startTaskBtn.addEventListener("click", async () => {
+          const idx = Number(selectEl.value);
+          const chosen = idx >= 0 ? this.spiralCandidates[idx] ?? null : null;
+          await this.host.startSpiralWithCandidate(chosen);
+          window.setTimeout(() => this.render(), 80);
         });
       }
     } else {
@@ -307,7 +362,7 @@ export class PomoGameModal extends Modal {
         const res = prestigeForCrown(data);
         if (res.ok) {
           this.lastRollEffect = null;
-          playPrestigeSound(data.settings.soundEnabled);
+          playPrestigeSound(this.host.getSoundOptions());
           this.lastBanner = { ok: true, text: tr("prestigedNotice", { crowns: data.state.crowns }) };
           await this.host.saveAndRefresh();
           this.render();
@@ -345,7 +400,6 @@ export class PomoGameModal extends Modal {
       text: data.settings.gameMode === "balanced" ? tr("diceSubtitleBalanced") : tr("diceSubtitleClassic"),
     });
 
-    // 8-slot odds strip
     const oddsStrip = diceCard.createDiv({ cls: "np-odds-strip" });
     const slotEls: HTMLElement[] = [];
     for (let face = 1; face <= 8; face++) {
@@ -417,6 +471,7 @@ export class PomoGameModal extends Modal {
         chip.disabled = !check.ok;
         chipEntries.push({ el: chip, val });
         chip.addEventListener("click", () => {
+          playChipClickSound(this.host.getSoundOptions());
           betInput.value = String(val);
           syncSelectedChip();
         });
@@ -457,7 +512,6 @@ export class PomoGameModal extends Modal {
       diceCard.removeClass("is-big-win", "is-big-loss");
 
       const targetRoll = Math.floor(Math.random() * 8) + 1;
-      // 12-hop decelerating sweep sequence ending on targetRoll
       const hops = 12;
       const startFace = ((targetRoll - hops) % 8 + 8) % 8 + 1;
       let elapsedMs = 0;
@@ -475,16 +529,26 @@ export class PomoGameModal extends Modal {
           }
           slotEls[face - 1]?.addClass("is-sweep");
           rollBtn.setText(`🎲 ${face}`);
-          playRollTickSound(data.settings.soundEnabled);
+          playRollTickSound(this.host.getSoundOptions(), i, hops);
 
           if (!isFinal) return;
 
           this.rolling = false;
           const coinsBefore = data.state.coins;
+          const rankBefore = resolveRank(coinsBefore, data.settings.rankTheme);
           const res = rollDice(data, bet, { rng: () => (targetRoll - 1) / 8 });
           if (res.ok && res.record) {
             const rec = res.record;
-            playDiceOutcomeSound(data.settings.soundEnabled, rec.multiplier);
+            const soundOpts = this.host.getSoundOptions();
+            playDiceOutcomeSound(soundOpts, rec.multiplier);
+
+            const rankAfter = resolveRank(rec.coinsAfter, data.settings.rankTheme);
+            if (rankAfter.tierIndex > rankBefore.tierIndex) {
+              window.setTimeout(() => playTierUpSound(soundOpts), 380);
+            } else if (rankAfter.tierIndex === rankBefore.tierIndex && rankAfter.star > rankBefore.star) {
+              window.setTimeout(() => playStarUpSound(soundOpts), 380);
+            }
+
             const multStr = `${rec.multiplier > 0 ? "+" : ""}${rec.multiplier}`;
             this.lastBanner = rec.appliedDelta >= 0
               ? { ok: true, text: tr("rollWinBanner", { roll: rec.roll, mult: multStr, delta: rec.appliedDelta }) }
@@ -514,7 +578,7 @@ export class PomoGameModal extends Modal {
       }
     });
 
-    // Card 4: Collapsible Rank Ladder (sticky header when expanded)
+    // Card 4: Collapsible Rank Ladder
     const ladderCard = root.createDiv({ cls: "np-card np-ladder-card" });
     const ladderToggle = ladderCard.createEl("button", {
       cls: `np-ladder-toggle ${this.ladderExpanded ? "is-expanded" : ""}`,
@@ -687,9 +751,7 @@ export class PomoGameModal extends Modal {
   }
 
   private renderFocusTab(root: HTMLElement, data: PomoGameData): void {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayMs = todayStart.getTime();
+    const todayMs = getLogicalTodayStartMs(Date.now(), this.host.getDayCutoffHour());
     let todayMins = 0;
     let todayCoins = 0;
     let todaySessions = 0;
@@ -707,6 +769,9 @@ export class PomoGameModal extends Modal {
       cls: "np-focus-summary",
       text: tr("todayFocusSummary", { mins: todayMins, coins: todayCoins, sessions: todaySessions }),
     });
+    if (this.host.isSpiralLinked()) {
+      summaryCard.createDiv({ cls: "np-focus-jump-hint", text: tr("clickRowToOpenJournal") });
+    }
 
     const logCard = root.createDiv({ cls: "np-card" });
     if (!data.state.focusHistory.length) {
@@ -722,11 +787,26 @@ export class PomoGameModal extends Modal {
       hrow.createEl("th", { text: tr("colCoins") });
 
       const tbody = table.createEl("tbody");
+      const canJump = this.host.isSpiralLinked();
       for (const rec of data.state.focusHistory) {
         const row = tbody.createEl("tr");
+        if (canJump && rec.source !== "standalone") {
+          row.addClass("np-focus-row-link");
+          row.addEventListener("click", async () => {
+            await this.host.openSpiralTodayJournal();
+            this.close();
+          });
+        }
+
         row.createEl("td", { text: formatShortDate(rec.ts), cls: "np-mono" });
+        const taskTd = row.createEl("td");
+        const taskWrap = taskTd.createSpan({ cls: "np-focus-task-cell" });
+        if (rec.isMainline) {
+          taskWrap.createSpan({ cls: "np-mainline-badge", text: "[#A] 1.5×" });
+        }
         const label = rec.label || tr("untitledFocus");
-        row.createEl("td", { text: label.length > 22 ? `${label.slice(0, 21)}…` : label });
+        taskWrap.createSpan({ text: label.length > 20 ? `${label.slice(0, 19)}…` : label });
+
         row.createEl("td", { text: `${rec.minutes}m` });
         row.createEl("td", { text: `+${rec.coins}`, cls: "np-pos" });
       }

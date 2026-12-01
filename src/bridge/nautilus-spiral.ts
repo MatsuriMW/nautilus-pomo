@@ -35,11 +35,37 @@ export interface SpiralExternalState {
   pomodoroInterrupted?: Record<string, SpiralInterruptedEntry[]>;
 }
 
+export interface SpiralSnapshotLike {
+  today?: string;
+  dayCutoff?: number;
+  journal?: string | null;
+  main?: {
+    done: number;
+    total: number;
+    tasks?: Array<{ label: string; state: string }>;
+  } | null;
+  doing?: Array<{ label: string; main?: boolean; start?: number | null; link?: string }> | null;
+  todo?: {
+    rows?: Array<{ label: string; ref?: string; link?: string }>;
+  };
+}
+
+export interface SpiralTaskCandidate {
+  label: string;
+  main: boolean;
+  refPath: string;
+  isDoing: boolean;
+}
+
 export interface NautilusSpiralApiLike {
   version: number;
   pluginId?: string;
   dayCutoff?: () => number;
   today?: () => { format: (fmt?: string) => string } | string;
+  todayPath?: () => string;
+  openToday?: (reuse?: boolean) => Promise<unknown>;
+  isPomodoroModalOpen?: () => boolean;
+  snapshot?: (opts?: Record<string, unknown>) => Promise<SpiralSnapshotLike>;
   getConfig?: () => { format?: string; dayCutoff?: number };
   getState?: () => SpiralExternalState;
   getPomodoroSummary?: (nowMs?: number) => SpiralPomodoroSummary | null;
@@ -49,6 +75,16 @@ export interface NautilusSpiralApiLike {
 
 export type Interval = [number, number];
 
+export interface SyncedFocusItem {
+  ts: number;
+  minutes: number;
+  coins: number;
+  bonusCoins: number;
+  label: string;
+  completed: boolean;
+  isMainline: boolean;
+}
+
 export interface SpiralSyncInput {
   mode: Exclude<DataSourceMode, "standalone">;
   state: SpiralExternalState | null | undefined;
@@ -57,17 +93,38 @@ export interface SpiralSyncInput {
   syncState: SpiralSyncState;
   initializeBaselineOnly?: boolean;
   todayKey?: string;
+  mainlineLabels?: ReadonlySet<string>;
+  mainlineBonusEnabled?: boolean;
+  nowMs?: number;
 }
 
 export interface SpiralSyncOutput {
   nextSyncState: SpiralSyncState;
   coinsDelta: number;
+  bonusCoinsDelta: number;
   ticketsDelta: number;
   sessionsDelta: number;
   focusMinutesDelta: number;
   didInitializeBaseline: boolean;
+  focusItems: SyncedFocusItem[];
 }
 
+export interface MainlineClearCheckInput {
+  todayKey: string;
+  mainSummary: { done: number; total: number } | null | undefined;
+  syncState: SpiralSyncState;
+  enabled: boolean;
+}
+
+export interface MainlineClearReward {
+  awarded: boolean;
+  coinsDelta: number;
+  ticketsDelta: number;
+  nextSyncState: SpiralSyncState;
+}
+
+export const MAINLINE_CLEAR_BONUS_COINS = 30;
+export const MAINLINE_CLEAR_BONUS_TICKETS = 1;
 const MAX_RETENTION_DAYS = 60;
 
 export function getNautilusSpiralApi(app: unknown): NautilusSpiralApiLike | null {
@@ -81,6 +138,112 @@ export function getNautilusSpiralApi(app: unknown): NautilusSpiralApiLike | null
 
 export function isAutoWorkKey(key: string): boolean {
   return String(key || "").trim().startsWith("🤖");
+}
+
+export function normalizeTaskKey(label: string): string {
+  return String(label || "")
+    .replace(/\[#[ABC]\]/gi, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+export function isMainlineTask(label: string, mainlineLabels?: ReadonlySet<string>): boolean {
+  if (!label) return false;
+  if (/\[#A\]/i.test(label)) return true;
+  if (!mainlineLabels || mainlineLabels.size === 0) return false;
+  return mainlineLabels.has(normalizeTaskKey(label));
+}
+
+export function collectMainlineLabelsFromSnapshot(snap: SpiralSnapshotLike | null | undefined): Set<string> {
+  const out = new Set<string>();
+  if (!snap) return out;
+  for (const t of snap.main?.tasks || []) {
+    const norm = normalizeTaskKey(t.label);
+    if (norm) out.add(norm);
+  }
+  for (const d of snap.doing || []) {
+    if (d.main) {
+      const norm = normalizeTaskKey(d.label);
+      if (norm) out.add(norm);
+    }
+  }
+  return out;
+}
+
+export function extractSpiralTaskCandidates(
+  snap: SpiralSnapshotLike | null | undefined,
+  defaultJournalPath = "",
+): SpiralTaskCandidate[] {
+  if (!snap) return [];
+  const seen = new Set<string>();
+  const out: SpiralTaskCandidate[] = [];
+
+  for (const d of snap.doing || []) {
+    if (!d.label || isAutoWorkKey(d.label)) continue;
+    const key = normalizeTaskKey(d.label);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      label: d.label.trim(),
+      main: Boolean(d.main),
+      refPath: snap.journal || defaultJournalPath,
+      isDoing: true,
+    });
+  }
+
+  for (const row of snap.todo?.rows || []) {
+    if (!row.label || isAutoWorkKey(row.label)) continue;
+    const key = normalizeTaskKey(row.label);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    let refPath = snap.journal || defaultJournalPath;
+    if (row.ref) {
+      const colonIdx = row.ref.indexOf(":");
+      if (colonIdx !== -1 && colonIdx < row.ref.length - 1) {
+        refPath = row.ref.slice(colonIdx + 1);
+      }
+    }
+    out.push({
+      label: row.label.trim(),
+      main: /\[#A\]/i.test(row.label),
+      refPath,
+      isDoing: false,
+    });
+    if (out.length >= 6) break;
+  }
+
+  return out.slice(0, 6);
+}
+
+export function checkMainlineClearReward(input: MainlineClearCheckInput): MainlineClearReward {
+  const claimed = new Set(input.syncState.claimedMainlineDays || []);
+  if (
+    !input.enabled ||
+    !input.todayKey ||
+    !input.mainSummary ||
+    input.mainSummary.total <= 0 ||
+    input.mainSummary.done < input.mainSummary.total ||
+    claimed.has(input.todayKey)
+  ) {
+    return {
+      awarded: false,
+      coinsDelta: 0,
+      ticketsDelta: 0,
+      nextSyncState: input.syncState,
+    };
+  }
+
+  claimed.add(input.todayKey);
+  return {
+    awarded: true,
+    coinsDelta: MAINLINE_CLEAR_BONUS_COINS,
+    ticketsDelta: MAINLINE_CLEAR_BONUS_TICKETS,
+    nextSyncState: {
+      ...input.syncState,
+      claimedMainlineDays: Array.from(claimed),
+    },
+  };
 }
 
 export function mergeIntervals(intervals: ReadonlyArray<Interval>): { merged: Interval[]; totalMinutes: number } {
@@ -138,11 +301,14 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
   let ticketBucketMinutes = Math.max(0, Math.floor(input.syncState.ticketBucketMinutes || 0));
 
   const isFirstInit = !input.syncState.baselineInitialized && Boolean(input.initializeBaselineOnly);
+  const bonusEnabled = Boolean(input.mainlineBonusEnabled);
 
   let coinsDelta = 0;
+  let bonusCoinsDelta = 0;
   let ticketsDelta = 0;
   let sessionsDelta = 0;
   let focusMinutesDelta = 0;
+  const focusItems: SyncedFocusItem[] = [];
 
   if (input.mode === "spiral-pomodoro") {
     for (const [dayKey, entries] of Object.entries(pomodoroHistory)) {
@@ -154,10 +320,24 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
         seenPomosSet.add(id);
         if (!isFirstInit) {
           const mins = Math.max(1, Math.round(Number(entry.minutes) || (entry.end - entry.start) / 60_000));
-          coinsDelta += mins;
+          const label = (entry.label || "").trim();
+          const isMain = bonusEnabled && isMainlineTask(label, input.mainlineLabels);
+          const totalCoins = isMain ? Math.round(mins * 1.5) : mins;
+          const bonus = totalCoins - mins;
+          coinsDelta += totalCoins;
+          bonusCoinsDelta += bonus;
           focusMinutesDelta += mins;
           ticketsDelta += 1;
           sessionsDelta += 1;
+          focusItems.push({
+            ts: entry.end,
+            minutes: mins,
+            coins: totalCoins,
+            bonusCoins: bonus,
+            label: label || "Nautilus Spiral · Pomodoro",
+            completed: true,
+            isMainline: isMain,
+          });
         }
       }
     }
@@ -171,18 +351,30 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
         seenInterruptedSet.add(id);
         const mins = Math.floor(Number(entry.elapsed) || (entry.end - entry.start) / 60_000);
         if (!isFirstInit && mins >= 1) {
-          coinsDelta += mins;
+          const label = (entry.label || "").trim();
+          const isMain = bonusEnabled && isMainlineTask(label, input.mainlineLabels);
+          const totalCoins = isMain ? Math.round(mins * 1.5) : mins;
+          const bonus = totalCoins - mins;
+          coinsDelta += totalCoins;
+          bonusCoinsDelta += bonus;
           focusMinutesDelta += mins;
+          focusItems.push({
+            ts: entry.end,
+            minutes: mins,
+            coins: totalCoins,
+            bonusCoins: bonus,
+            label: label || "Nautilus Spiral · Partial",
+            completed: false,
+            isMainline: isMain,
+          });
         }
       }
     }
 
-    // Also snapshot workLog totals on baseline init so switching to spiral-all later stays clean
     if (isFirstInit) {
       snapshotDayTotals(workLog, pomodoroHistory, pomodoroInterrupted, input.dayCutoffHour, syncedDayMinutes, syncedNonPomoMinutes);
     }
   } else {
-    // spiral-all: merge human workLog + pomodoro intervals per day for zero double-counting
     const allDays = new Set<string>([
       ...Object.keys(workLog),
       ...Object.keys(pomodoroHistory),
@@ -192,6 +384,8 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
     for (const dayKey of allDays) {
       const workIntervals = collectHumanWorkIntervals(workLog[dayKey]);
       const pomoIntervals: Interval[] = [];
+      let newDayPomoMins = 0;
+      const newPomoItems: SyncedFocusItem[] = [];
 
       const doneEntries = Array.isArray(pomodoroHistory[dayKey]) ? pomodoroHistory[dayKey] : [];
       for (const entry of doneEntries) {
@@ -203,8 +397,21 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
         if (!seenPomosSet.has(id)) {
           seenPomosSet.add(id);
           if (!isFirstInit) {
+            const mins = Math.max(1, Math.round(Number(entry.minutes) || (entry.end - entry.start) / 60_000));
+            const label = (entry.label || "").trim();
+            const isMain = bonusEnabled && isMainlineTask(label, input.mainlineLabels);
+            newDayPomoMins += mins;
             ticketsDelta += 1;
             sessionsDelta += 1;
+            newPomoItems.push({
+              ts: entry.end,
+              minutes: mins,
+              coins: isMain ? Math.round(mins * 1.5) : mins,
+              bonusCoins: isMain ? Math.round(mins * 1.5) - mins : 0,
+              label: label || "Nautilus Spiral · Pomodoro",
+              completed: true,
+              isMainline: isMain,
+            });
           }
         }
       }
@@ -218,7 +425,23 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
           if (span) pomoIntervals.push(span);
         }
         const id = `int:${dayKey}:${entry.start}:${entry.end}`;
-        seenInterruptedSet.add(id);
+        if (!seenInterruptedSet.has(id)) {
+          seenInterruptedSet.add(id);
+          if (!isFirstInit && elapsed >= 1) {
+            const label = (entry.label || "").trim();
+            const isMain = bonusEnabled && isMainlineTask(label, input.mainlineLabels);
+            newDayPomoMins += elapsed;
+            newPomoItems.push({
+              ts: entry.end,
+              minutes: elapsed,
+              coins: isMain ? Math.round(elapsed * 1.5) : elapsed,
+              bonusCoins: isMain ? Math.round(elapsed * 1.5) - elapsed : 0,
+              label: label || "Nautilus Spiral · Partial",
+              completed: false,
+              isMainline: isMain,
+            });
+          }
+        }
       }
 
       const totalDayMinutes = mergeIntervals([...workIntervals, ...pomoIntervals]).totalMinutes;
@@ -230,8 +453,43 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
 
       if (!isFirstInit) {
         const addedTotal = Math.max(0, totalDayMinutes - prevTotal);
-        coinsDelta += addedTotal;
         focusMinutesDelta += addedTotal;
+
+        // Attribute coins cleanly without double counting overlapping pomodoros + workLog
+        let remainingAdded = addedTotal;
+        for (const pItem of newPomoItems) {
+          if (remainingAdded <= 0) break;
+          const creditedMins = Math.min(remainingAdded, pItem.minutes);
+          const totalCoins = pItem.isMainline ? Math.round(creditedMins * 1.5) : creditedMins;
+          const bonus = totalCoins - creditedMins;
+          coinsDelta += totalCoins;
+          bonusCoinsDelta += bonus;
+          remainingAdded -= creditedMins;
+          focusItems.push({
+            ...pItem,
+            minutes: creditedMins,
+            coins: totalCoins,
+            bonusCoins: bonus,
+          });
+        }
+
+        if (remainingAdded > 0) {
+          const primaryTask = pickPrimaryWorkLogTask(workLog[dayKey]);
+          const isMain = bonusEnabled && Boolean(primaryTask && isMainlineTask(primaryTask, input.mainlineLabels));
+          const totalCoins = isMain ? Math.round(remainingAdded * 1.5) : remainingAdded;
+          const bonus = totalCoins - remainingAdded;
+          coinsDelta += totalCoins;
+          bonusCoinsDelta += bonus;
+          focusItems.push({
+            ts: input.nowMs ?? Date.now(),
+            minutes: remainingAdded,
+            coins: totalCoins,
+            bonusCoins: bonus,
+            label: primaryTask || "Nautilus Spiral · Focus",
+            completed: false,
+            isMainline: isMain,
+          });
+        }
 
         const addedNonPomo = Math.max(0, nonPomoDayMinutes - prevNonPomo);
         if (addedNonPomo > 0) {
@@ -245,6 +503,7 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
         }
       }
 
+      void newDayPomoMins;
       syncedDayMinutes[dayKey] = Math.max(prevTotal, totalDayMinutes);
       syncedNonPomoMinutes[dayKey] = Math.max(prevNonPomo, nonPomoDayMinutes);
     }
@@ -257,15 +516,18 @@ export function computeSpiralSyncDelta(input: SpiralSyncInput): SpiralSyncOutput
     syncedDayMinutes,
     syncedNonPomoMinutes,
     ticketBucketMinutes,
+    claimedMainlineDays: Array.from(new Set(input.syncState.claimedMainlineDays || [])),
   }, input.todayKey);
 
   return {
     nextSyncState: pruned,
     coinsDelta,
+    bonusCoinsDelta,
     ticketsDelta,
     sessionsDelta,
     focusMinutesDelta,
     didInitializeBaseline: isFirstInit,
+    focusItems,
   };
 }
 
@@ -280,9 +542,9 @@ export function importTodayFocus(
     syncedDayMinutes: { ...(input.syncState.syncedDayMinutes || {}), [todayKey]: 0 },
     syncedNonPomoMinutes: { ...(input.syncState.syncedNonPomoMinutes || {}), [todayKey]: 0 },
     ticketBucketMinutes: input.syncState.ticketBucketMinutes || 0,
+    claimedMainlineDays: [...(input.syncState.claimedMainlineDays || [])],
   };
 
-  // Scope state to todayKey only so prior days stay untouched
   const todayOnlyState: SpiralExternalState = {
     workLog: input.state?.workLog?.[todayKey] ? { [todayKey]: input.state.workLog[todayKey] } : {},
     pomodoroHistory: input.state?.pomodoroHistory?.[todayKey] ? { [todayKey]: input.state.pomodoroHistory[todayKey] } : {},
@@ -296,7 +558,6 @@ export function importTodayFocus(
     initializeBaselineOnly: false,
   });
 
-  // Merge back non-today records from original syncState
   const origSeenPomos = (input.syncState.seenPomos || []).filter((id) => !id.startsWith(`pomo:${todayKey}:`));
   const origSeenInt = (input.syncState.seenInterrupted || []).filter((id) => !id.startsWith(`int:${todayKey}:`));
 
@@ -315,6 +576,7 @@ export function importTodayFocus(
         [todayKey]: res.nextSyncState.syncedNonPomoMinutes[todayKey] ?? 0,
       },
       ticketBucketMinutes: res.nextSyncState.ticketBucketMinutes,
+      claimedMainlineDays: res.nextSyncState.claimedMainlineDays,
     },
   };
 }
@@ -358,6 +620,22 @@ function collectHumanWorkIntervals(dayWork: Record<string, Array<[number, number
     }
   }
   return out;
+}
+
+function pickPrimaryWorkLogTask(dayWork: Record<string, Array<[number, number | null]>> | undefined): string {
+  if (!dayWork || typeof dayWork !== "object") return "";
+  let bestKey = "";
+  let latestEnd = -1;
+  for (const [taskKey, segs] of Object.entries(dayWork)) {
+    if (isAutoWorkKey(taskKey) || !Array.isArray(segs)) continue;
+    for (const seg of segs) {
+      if (Array.isArray(seg) && typeof seg[1] === "number" && seg[1] > latestEnd) {
+        latestEnd = seg[1];
+        bestKey = taskKey;
+      }
+    }
+  }
+  return bestKey;
 }
 
 function snapshotDayTotals(
@@ -425,6 +703,7 @@ function pruneSyncMaps(state: SpiralSyncState, todayKey?: string): SpiralSyncSta
     syncedDayMinutes: nextDayMinutes,
     syncedNonPomoMinutes: nextNonPomoMinutes,
     ticketBucketMinutes: state.ticketBucketMinutes,
+    claimedMainlineDays: (state.claimedMainlineDays || []).filter((d) => keepDay(d)),
   };
 }
 
