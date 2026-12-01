@@ -29,6 +29,7 @@ export class PomoStatusBar {
   private coinEl: HTMLElement;
   private rankEl: HTMLElement;
   private tooltipAttached = false;
+  private pulseTimer: number | null = null;
 
   constructor(containerEl: HTMLElement, handlers: StatusBarHandlers) {
     this.rootEl = containerEl;
@@ -65,6 +66,7 @@ export class PomoStatusBar {
     metaGroup.addEventListener("click", (evt: MouseEvent) => {
       evt.preventDefault();
       evt.stopPropagation();
+      this.clearCompletePulse();
       if (evt.shiftKey) {
         handlers.onReset();
       } else {
@@ -74,6 +76,7 @@ export class PomoStatusBar {
 
     this.rootEl.addEventListener("click", (evt: MouseEvent) => {
       evt.preventDefault();
+      this.clearCompletePulse();
       if (evt.metaKey || evt.ctrlKey) {
         handlers.onOpenModal();
       } else if (evt.shiftKey) {
@@ -85,12 +88,29 @@ export class PomoStatusBar {
 
     this.rootEl.addEventListener("contextmenu", (evt: MouseEvent) => {
       evt.preventDefault();
+      this.clearCompletePulse();
       if (evt.ctrlKey || evt.metaKey) {
         handlers.onOpenModal();
       } else {
         handlers.onSwitchPhase();
       }
     });
+  }
+
+  triggerCompletePulse(): void {
+    this.clearCompletePulse();
+    this.rootEl.addClass("is-done-pulse");
+    this.pulseTimer = window.setTimeout(() => {
+      this.clearCompletePulse();
+    }, 6000);
+  }
+
+  clearCompletePulse(): void {
+    if (this.pulseTimer !== null) {
+      window.clearTimeout(this.pulseTimer);
+      this.pulseTimer = null;
+    }
+    this.rootEl.removeClass("is-done-pulse");
   }
 
   update(data: PomoGameData, view: StatusBarViewState): void {

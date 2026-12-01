@@ -14,6 +14,20 @@ export interface RollRecord {
   coinsAfter: number;
 }
 
+export interface FocusRecord {
+  ts: number;
+  minutes: number;
+  coins: number;
+  label: string;
+  completed: boolean;
+  source: DataSourceMode;
+}
+
+export interface FloatingPos {
+  x: number;
+  y: number;
+}
+
 export interface SpiralSyncState {
   baselineInitialized: boolean;
   seenPomos: string[];
@@ -30,7 +44,10 @@ export interface PomoGameSettings {
   dataSource: DataSourceMode;
   rankTheme: RankThemeId;
   soundEnabled: boolean;
+  desktopNotifications: boolean;
   showRankInStatusBar: boolean;
+  floatingWidget: boolean;
+  writeToDailyNote: boolean;
 }
 
 export interface PomoGameState {
@@ -41,7 +58,10 @@ export interface PomoGameState {
   totalDiceNet: number;
   totalFocusMinutes: number;
   completedSessions: number;
+  currentTaskLabel: string;
+  floatingPos: FloatingPos | null;
   rollHistory: RollRecord[];
+  focusHistory: FocusRecord[];
   spiralSync: SpiralSyncState;
 }
 
@@ -72,7 +92,10 @@ export function createDefaultData(): PomoGameData {
       dataSource: "standalone",
       rankTheme: "classic",
       soundEnabled: true,
+      desktopNotifications: true,
       showRankInStatusBar: true,
+      floatingWidget: false,
+      writeToDailyNote: false,
     },
     state: {
       coins: 0,
@@ -82,7 +105,10 @@ export function createDefaultData(): PomoGameData {
       totalDiceNet: 0,
       totalFocusMinutes: 0,
       completedSessions: 0,
+      currentTaskLabel: "",
+      floatingPos: null,
       rollHistory: [],
+      focusHistory: [],
       spiralSync: createEmptySpiralSyncState(),
     },
   };
@@ -107,7 +133,10 @@ export function normalizeData(raw: unknown): PomoGameData {
       base.settings.rankTheme = s.rankTheme;
     }
     if (typeof s.soundEnabled === "boolean") base.settings.soundEnabled = s.soundEnabled;
+    if (typeof s.desktopNotifications === "boolean") base.settings.desktopNotifications = s.desktopNotifications;
     if (typeof s.showRankInStatusBar === "boolean") base.settings.showRankInStatusBar = s.showRankInStatusBar;
+    if (typeof s.floatingWidget === "boolean") base.settings.floatingWidget = s.floatingWidget;
+    if (typeof s.writeToDailyNote === "boolean") base.settings.writeToDailyNote = s.writeToDailyNote;
   }
 
   if (src.state && typeof src.state === "object") {
@@ -119,9 +148,28 @@ export function normalizeData(raw: unknown): PomoGameData {
     base.state.totalDiceNet = Number.isFinite(Number(st.totalDiceNet)) ? Math.trunc(Number(st.totalDiceNet)) : 0;
     base.state.totalFocusMinutes = nonNegInt(st.totalFocusMinutes, 0);
     base.state.completedSessions = nonNegInt(st.completedSessions, 0);
+    if (typeof st.currentTaskLabel === "string") {
+      base.state.currentTaskLabel = st.currentTaskLabel.slice(0, 120);
+    }
+    if (
+      st.floatingPos &&
+      typeof st.floatingPos === "object" &&
+      Number.isFinite(Number(st.floatingPos.x)) &&
+      Number.isFinite(Number(st.floatingPos.y))
+    ) {
+      base.state.floatingPos = {
+        x: Math.round(Number(st.floatingPos.x)),
+        y: Math.round(Number(st.floatingPos.y)),
+      };
+    }
     if (Array.isArray(st.rollHistory)) {
       base.state.rollHistory = st.rollHistory
         .filter((r): r is RollRecord => Boolean(r && typeof r === "object" && Number.isFinite(Number(r.roll))))
+        .slice(0, 100);
+    }
+    if (Array.isArray(st.focusHistory)) {
+      base.state.focusHistory = st.focusHistory
+        .filter((f): f is FocusRecord => Boolean(f && typeof f === "object" && Number.isFinite(Number(f.minutes))))
         .slice(0, 100);
     }
     if (st.spiralSync && typeof st.spiralSync === "object") {

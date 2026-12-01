@@ -1,7 +1,8 @@
-import type { GameMode, PomoGameData, RollRecord } from "../types.ts";
+import type { DataSourceMode, FocusRecord, GameMode, PomoGameData, RollRecord } from "../types.ts";
 import { resolveRank } from "./ranks.ts";
 
 export const MAX_ROLL_HISTORY = 100;
+export const MAX_FOCUS_HISTORY = 100;
 
 export const DICE_MULTIPLIERS: Readonly<Record<number, number>> = Object.freeze({
   1: -4,
@@ -18,6 +19,9 @@ export interface FocusAwardInput {
   minutes: number;
   completedSession: boolean;
   ticketsOverride?: number;
+  label?: string;
+  source?: DataSourceMode;
+  ts?: number;
 }
 
 export interface RollDiceResult {
@@ -29,6 +33,16 @@ export interface RollDiceResult {
 export interface PrestigeResult {
   ok: boolean;
   error?: "not_max_rank";
+}
+
+export interface RollStats {
+  totalRolls: number;
+  winCount: number;
+  winRatePct: number;
+  biggestWin: number;
+  biggestLoss: number;
+  currentStreak: { type: "win" | "loss" | "none"; count: number };
+  bestWinStreak: number;
 }
 
 export function getMaxBet(coins: number, gameMode: GameMode): number {
@@ -46,6 +60,21 @@ export function canRollDice(data: PomoGameData): { ok: boolean; reason?: "no_coi
   return { ok: true };
 }
 
+export function recordFocusSession(data: PomoGameData, input: FocusAwardInput): FocusRecord | null {
+  const mins = Math.max(0, Math.floor(Number.isFinite(input.minutes) ? input.minutes : 0));
+  if (mins <= 0) return null;
+  const rec: FocusRecord = {
+    ts: input.ts ?? Date.now(),
+    minutes: mins,
+    coins: mins,
+    label: (input.label ?? data.state.currentTaskLabel ?? "").trim(),
+    completed: input.completedSession,
+    source: input.source ?? data.settings.dataSource,
+  };
+  data.state.focusHistory = [rec, ...data.state.focusHistory].slice(0, MAX_FOCUS_HISTORY);
+  return rec;
+}
+
 export function awardFocus(data: PomoGameData, input: FocusAwardInput): number {
   const mins = Math.max(0, Math.floor(Number.isFinite(input.minutes) ? input.minutes : 0));
   data.state.coins += mins;
@@ -58,6 +87,8 @@ export function awardFocus(data: PomoGameData, input: FocusAwardInput): number {
   } else if (input.ticketsOverride && input.ticketsOverride > 0) {
     data.state.tickets += Math.floor(input.ticketsOverride);
   }
+
+  recordFocusSession(data, input);
   return mins;
 }
 
@@ -104,6 +135,67 @@ export function rollDice(
 
   data.state.rollHistory = [record, ...data.state.rollHistory].slice(0, MAX_ROLL_HISTORY);
   return { ok: true, record };
+}
+
+export function computeRollStats(historyNewestFirst: ReadonlyArray<RollRecord>): RollStats {
+  const totalRolls = historyNewestFirst.length;
+  if (totalRolls === 0) {
+    return {
+      totalRolls: 0,
+      winCount: 0,
+      winRatePct: 0,
+      biggestWin: 0,
+      biggestLoss: 0,
+      currentStreak: { type: "none", count: 0 },
+      bestWinStreak: 0,
+    };
+  }
+
+  let winCount = 0;
+  let biggestWin = 0;
+  let biggestLoss = 0;
+
+  for (const r of historyNewestFirst) {
+    if (r.multiplier > 0) winCount += 1;
+    if (r.appliedDelta > biggestWin) biggestWin = r.appliedDelta;
+    if (r.appliedDelta < biggestLoss) biggestLoss = r.appliedDelta;
+  }
+
+  // Current streak from newest record
+  const firstIsWin = historyNewestFirst[0].multiplier > 0;
+  let streakCount = 0;
+  for (const r of historyNewestFirst) {
+    if ((r.multiplier > 0) === firstIsWin) {
+      streakCount += 1;
+    } else {
+      break;
+    }
+  }
+
+  // Best win streak scanning oldest -> newest
+  let bestWinStreak = 0;
+  let run = 0;
+  for (let i = historyNewestFirst.length - 1; i >= 0; i--) {
+    if (historyNewestFirst[i].multiplier > 0) {
+      run += 1;
+      if (run > bestWinStreak) bestWinStreak = run;
+    } else {
+      run = 0;
+    }
+  }
+
+  return {
+    totalRolls,
+    winCount,
+    winRatePct: Math.round((winCount / totalRolls) * 100),
+    biggestWin,
+    biggestLoss,
+    currentStreak: {
+      type: firstIsWin ? "win" : "loss",
+      count: streakCount,
+    },
+    bestWinStreak,
+  };
 }
 
 export function prestigeForCrown(data: PomoGameData): PrestigeResult {

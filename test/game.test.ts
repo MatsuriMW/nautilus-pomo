@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createDefaultData } from "../src/types.ts";
-import { awardFocus, canRollDice, getMaxBet, prestigeForCrown, rollDice } from "../src/engine/game.ts";
+import { awardFocus, canRollDice, computeRollStats, getMaxBet, prestigeForCrown, rollDice } from "../src/engine/game.ts";
 import { resolveRank } from "../src/engine/ranks.ts";
 
 describe("rank ladder", () => {
@@ -127,5 +127,35 @@ describe("dice and focus economy", () => {
     assert.equal(loss1.record?.roll, 4);
     assert.equal(loss1.record?.appliedDelta, -1);
     assert.equal(data.state.coins, 10);
+  });
+
+  it("computes roll stats (win rate, biggest win/loss, streaks) and records focusHistory", () => {
+    const empty = computeRollStats([]);
+    assert.equal(empty.totalRolls, 0);
+    assert.equal(empty.currentStreak.type, "none");
+
+    const data = createDefaultData();
+    data.settings.gameMode = "classic";
+    data.state.currentTaskLabel = "Write unit tests";
+    awardFocus(data, { minutes: 25, completedSession: true, ts: 1000 });
+    assert.equal(data.state.focusHistory.length, 1);
+    assert.equal(data.state.focusHistory[0].label, "Write unit tests");
+    assert.equal(data.state.focusHistory[0].minutes, 25);
+
+    data.state.coins = 100;
+    // Win, Win, Loss, Win -> newest first: [Win, Loss, Win, Win]
+    rollDice(data, 10, { rng: () => 0.9, now: 1 }); // +40
+    rollDice(data, 10, { rng: () => 0.7, now: 2 }); // +10
+    rollDice(data, 10, { rng: () => 0.2, now: 3 }); // -20
+    rollDice(data, 10, { rng: () => 0.8, now: 4 }); // +20
+
+    const stats = computeRollStats(data.state.rollHistory);
+    assert.equal(stats.totalRolls, 4);
+    assert.equal(stats.winCount, 3);
+    assert.equal(stats.winRatePct, 75);
+    assert.equal(stats.biggestWin, 40);
+    assert.equal(stats.biggestLoss, -20);
+    assert.deepEqual(stats.currentStreak, { type: "win", count: 1 });
+    assert.equal(stats.bestWinStreak, 2);
   });
 });

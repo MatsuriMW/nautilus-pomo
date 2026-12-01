@@ -75,6 +75,70 @@
   background-color: var(--background-modifier-active-hover);
 }
 
+@keyframes np-pulse-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(var(--interactive-accent-rgb), 0);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(var(--interactive-accent-rgb), 0.55);
+  }
+}
+
+.np-status-pill.is-done-pulse,
+.np-floating-pill.is-done-pulse {
+  animation: np-pulse-glow 1.1s ease-in-out infinite;
+  border-color: var(--interactive-accent);
+}
+
+/* Floating mini timer pill */
+.np-floating-pill {
+  position: fixed;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: var(--shadow-s);
+  cursor: grab;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+  touch-action: none;
+}
+
+.np-floating-pill:active {
+  cursor: grabbing;
+}
+
+.np-floating-pill.is-running .np-status-ring-fg {
+  stroke: var(--interactive-accent);
+}
+
+.np-floating-pill.is-running.is-break .np-status-ring-fg {
+  stroke: var(--color-green);
+}
+
+.np-floating-pill.is-paused .np-status-ring-fg {
+  stroke: var(--color-yellow);
+}
+
+.np-float-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.np-float-task {
+  font-size: 11px;
+  color: var(--text-muted);
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Modal */
 .np-game-modal .modal-content {
   padding-top: 8px;
@@ -92,6 +156,27 @@
   margin: 0;
   font-size: 16px;
   font-weight: 600;
+}
+
+.np-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.np-pin-btn {
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  opacity: 0.65;
+}
+
+.np-pin-btn.is-pinned {
+  opacity: 1;
+  border-color: var(--interactive-accent);
 }
 
 .np-timer-pill {
@@ -179,6 +264,21 @@
   font-size: 12.5px;
   font-weight: 500;
   color: var(--interactive-accent);
+}
+
+.np-spiral-task {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 6px;
+}
+
+.np-task-row {
+  margin-top: 10px;
+}
+
+.np-task-input {
+  width: 100%;
+  font-size: 12.5px;
 }
 
 .np-fallback-note {
@@ -474,4 +574,60 @@
   display: flex;
   justify-content: center;
   margin-top: 8px;
+}
+
+.np-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.np-tab {
+  flex: 1;
+  padding: 6px 10px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.np-tab.is-active {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+}
+
+.np-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.np-stat-cell {
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  padding: 7px 8px;
+  text-align: center;
+}
+
+.np-stat-cell-label {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+
+.np-stat-cell-val {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.np-focus-summary {
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }

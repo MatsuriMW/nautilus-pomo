@@ -1,9 +1,9 @@
 import { Modal, Notice, type App } from "obsidian";
-import { canRollDice, getMaxBet, prestigeForCrown, rollDice } from "../engine/game.ts";
+import { canRollDice, computeRollStats, getMaxBet, prestigeForCrown, rollDice } from "../engine/game.ts";
 import { formatRankLabel, getRankLadder, resolveRank } from "../engine/ranks.ts";
 import { formatCountdown, type TimerSnapshot } from "../engine/timer.ts";
 import { isZhLocale, tr } from "../i18n.ts";
-import type { PomoGameData, RollRecord } from "../types.ts";
+import type { PomoGameData } from "../types.ts";
 import { playDiceOutcomeSound, playPrestigeSound, playRollTickSound } from "./sound.ts";
 import { renderLeverageTrendSvg } from "./trend-chart.ts";
 
@@ -11,16 +11,19 @@ export interface GameModalHost {
   getData(): PomoGameData;
   saveAndRefresh(): Promise<void>;
   getTimerSnapshot(): TimerSnapshot;
+  getActiveTaskLabel(): string;
   isSpiralLinked(): boolean;
   isSpiralModeSelected(): boolean;
   syncSpiralNow(showNotice?: boolean): Promise<number>;
   updateDurations(workMinutes: number, breakMinutes: number): Promise<void>;
   toggleTimer(): void;
+  toggleFloatingWidget(): Promise<void>;
 }
 
 export class PomoGameModal extends Modal {
   private host: GameModalHost;
   private viewMode: "main" | "log" = "main";
+  private logTab: "rolls" | "focus" = "rolls";
   private lastBanner: { ok: boolean; text: string } | null = null;
   private rolling = false;
   private rollAnimInterval: number | null = null;
@@ -81,8 +84,21 @@ export class PomoGameModal extends Modal {
     // Header bar
     const header = root.createDiv({ cls: "np-modal-header" });
     header.createEl("h3", { text: `🍅 ${tr("pluginName")}`, cls: "np-modal-title" });
+
+    const headerActions = header.createDiv({ cls: "np-header-actions" });
+    const pinBtn = headerActions.createEl("button", {
+      cls: `np-pin-btn ${data.settings.floatingWidget ? "is-pinned" : ""}`,
+      text: "📌",
+    });
+    pinBtn.setAttribute("title", tr("pinFloatingTooltip"));
+    pinBtn.setAttribute("aria-label", tr("pinFloatingTooltip"));
+    pinBtn.addEventListener("click", async () => {
+      await this.host.toggleFloatingWidget();
+      this.render();
+    });
+
     const snap = this.host.getTimerSnapshot();
-    const timerBtn = header.createEl("button", {
+    const timerBtn = headerActions.createEl("button", {
       cls: `np-timer-pill ${snap.status === "running" ? "is-running" : ""}`,
     });
     this.countdownEl = timerBtn;
@@ -99,7 +115,7 @@ export class PomoGameModal extends Modal {
       });
     }
 
-    // Card 1: Durations / Spiral link status
+    // Card 1: Durations / Spiral link + Task binding
     const durCard = root.createDiv({ cls: "np-card" });
     if (this.host.isSpiralLinked()) {
       const linkRow = durCard.createDiv({ cls: "np-spiral-row" });
@@ -109,12 +125,18 @@ export class PomoGameModal extends Modal {
         await this.host.syncSpiralNow(true);
         this.render();
       });
+      const activeLabel = this.host.getActiveTaskLabel();
+      if (activeLabel) {
+        durCard.createDiv({
+          cls: "np-spiral-task",
+          text: `${tr("activeTaskPrefix")} ${activeLabel}`,
+        });
+      }
     } else {
       if (this.host.isSpiralModeSelected()) {
         durCard.createDiv({ cls: "np-fallback-note", text: tr("spiralMissingFallback") });
       }
-      const durTitle = durCard.createDiv({ cls: "np-card-title", text: "⏳ " + (useZh ? "番茄时长" : "Durations") });
-      void durTitle;
+      durCard.createDiv({ cls: "np-card-title", text: "⏳ " + (useZh ? "番茄时长与任务" : "Durations & Task") });
       const row = durCard.createDiv({ cls: "np-duration-row" });
 
       const workGroup = row.createDiv({ cls: "np-input-group" });
@@ -146,6 +168,24 @@ export class PomoGameModal extends Modal {
       };
       workInput.addEventListener("change", commitDurations);
       breakInput.addEventListener("change", commitDurations);
+
+      const taskRow = durCard.createDiv({ cls: "np-task-row" });
+      const taskInput = taskRow.createEl("input", {
+        type: "text",
+        cls: "np-task-input",
+        placeholder: tr("taskPlaceholder"),
+        value: data.state.currentTaskLabel,
+      });
+      taskInput.maxLength = 120;
+      const saveTask = async () => {
+        const next = taskInput.value.trim();
+        if (next !== data.state.currentTaskLabel) {
+          data.state.currentTaskLabel = next;
+          await this.host.saveAndRefresh();
+        }
+      };
+      taskInput.addEventListener("change", saveTask);
+      taskInput.addEventListener("blur", saveTask);
     }
 
     // Card 2: Achievements & Prestige
@@ -336,7 +376,7 @@ export class PomoGameModal extends Modal {
       }, 65);
     });
 
-    // Card 4: Rank Ladder
+    // Card 4: Rank Ladder (min -> next range)
     const ladderCard = root.createDiv({ cls: "np-card" });
     ladderCard.createDiv({ cls: "np-card-title", text: `🎖️ ${tr("rankLadder")}` });
 
@@ -360,7 +400,10 @@ export class PomoGameModal extends Modal {
       }
       trEl.createEl("td", { text: `${step.icon} ${useZh ? step.zhTierName : step.tierName}` });
       trEl.createEl("td", { text: step.romanStar || "★" });
-      trEl.createEl("td", { text: `${step.minCoins} ${tr("coinsUnit")}` });
+      const rangeText = step.nextCoins !== null
+        ? `${step.minCoins} → ${step.nextCoins}`
+        : `${step.minCoins}+ (👑)`;
+      trEl.createEl("td", { text: rangeText, cls: "np-mono" });
     }
 
     if (activeRowEl) {
@@ -374,12 +417,71 @@ export class PomoGameModal extends Modal {
     const data = this.host.getData();
 
     const header = root.createDiv({ cls: "np-modal-header" });
-    header.createEl("h3", { text: `🎲 ${tr("rollLogTitle")}`, cls: "np-modal-title" });
+    header.createEl("h3", { text: `📊 ${tr("rollLogTitle")}`, cls: "np-modal-title" });
     const backBtn = header.createEl("button", { cls: "np-btn np-btn-ghost", text: tr("backBtn") });
     backBtn.addEventListener("click", () => {
       this.viewMode = "main";
       this.render();
     });
+
+    // Tab switcher: Roll Log | Focus Log
+    const tabs = root.createDiv({ cls: "np-tabs" });
+    const rollsTabBtn = tabs.createEl("button", {
+      cls: `np-tab ${this.logTab === "rolls" ? "is-active" : ""}`,
+      text: tr("tabRollLog"),
+    });
+    const focusTabBtn = tabs.createEl("button", {
+      cls: `np-tab ${this.logTab === "focus" ? "is-active" : ""}`,
+      text: tr("tabFocusLog"),
+    });
+    rollsTabBtn.addEventListener("click", () => {
+      this.logTab = "rolls";
+      this.render();
+    });
+    focusTabBtn.addEventListener("click", () => {
+      this.logTab = "focus";
+      this.render();
+    });
+
+    if (this.logTab === "rolls") {
+      this.renderRollsTab(root, data);
+    } else {
+      this.renderFocusTab(root, data);
+    }
+
+    const footer = root.createDiv({ cls: "np-modal-footer" });
+    const bottomBack = footer.createEl("button", { cls: "np-btn np-btn-primary", text: tr("backBtn") });
+    bottomBack.addEventListener("click", () => {
+      this.viewMode = "main";
+      this.render();
+    });
+  }
+
+  private renderRollsTab(root: HTMLElement, data: PomoGameData): void {
+    const stats = computeRollStats(data.state.rollHistory);
+    const statsStrip = root.createDiv({ cls: "np-stats-strip" });
+
+    const c1 = statsStrip.createDiv({ cls: "np-stat-cell" });
+    c1.createDiv({ cls: "np-stat-cell-label", text: tr("statRolls") });
+    c1.createDiv({ cls: "np-stat-cell-val", text: String(stats.totalRolls) });
+
+    const c2 = statsStrip.createDiv({ cls: "np-stat-cell" });
+    c2.createDiv({ cls: "np-stat-cell-label", text: tr("statWinRate") });
+    c2.createDiv({ cls: "np-stat-cell-val", text: stats.totalRolls > 0 ? `${stats.winRatePct}%` : "—" });
+
+    const c3 = statsStrip.createDiv({ cls: "np-stat-cell" });
+    c3.createDiv({ cls: "np-stat-cell-label", text: tr("statBestWorst") });
+    const bwText = stats.totalRolls > 0 ? `+${stats.biggestWin} / ${stats.biggestLoss}` : "—";
+    c3.createDiv({ cls: "np-stat-cell-val", text: bwText });
+
+    const c4 = statsStrip.createDiv({ cls: "np-stat-cell" });
+    c4.createDiv({ cls: "np-stat-cell-label", text: tr("statStreak") });
+    const streakText = stats.currentStreak.type === "win"
+      ? `🔥 W${stats.currentStreak.count}`
+      : stats.currentStreak.type === "loss"
+        ? `❄️ L${stats.currentStreak.count}`
+        : "—";
+    c4.createDiv({ cls: "np-stat-cell-val", text: streakText });
 
     const chartCard = root.createDiv({ cls: "np-card" });
     chartCard.createDiv({ cls: "np-card-sub np-center", text: tr("leverageTrend") });
@@ -403,27 +505,66 @@ export class PomoGameModal extends Modal {
       const tbody = table.createEl("tbody");
       for (const rec of data.state.rollHistory) {
         const row = tbody.createEl("tr");
-        row.createEl("td", { text: formatRollDate(rec.ts), cls: "np-mono" });
+        row.createEl("td", { text: formatShortDate(rec.ts), cls: "np-mono" });
         row.createEl("td", { text: `${rec.roll} (${rec.multiplier > 0 ? "+" : ""}${rec.multiplier}x)` });
         row.createEl("td", { text: String(rec.bet) });
-        const outTd = row.createEl("td", {
+        row.createEl("td", {
           text: `${rec.appliedDelta >= 0 ? "+" : ""}${rec.appliedDelta}`,
           cls: rec.appliedDelta >= 0 ? "np-pos" : "np-neg",
         });
-        void outTd;
+      }
+    }
+  }
+
+  private renderFocusTab(root: HTMLElement, data: PomoGameData): void {
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayMs = todayStart.getTime();
+    let todayMins = 0;
+    let todayCoins = 0;
+    let todaySessions = 0;
+
+    for (const f of data.state.focusHistory) {
+      if (f.ts >= todayMs) {
+        todayMins += f.minutes;
+        todayCoins += f.coins;
+        if (f.completed) todaySessions += 1;
       }
     }
 
-    const footer = root.createDiv({ cls: "np-modal-footer" });
-    const bottomBack = footer.createEl("button", { cls: "np-btn np-btn-primary", text: tr("backBtn") });
-    bottomBack.addEventListener("click", () => {
-      this.viewMode = "main";
-      this.render();
+    const summaryCard = root.createDiv({ cls: "np-card np-center" });
+    summaryCard.createDiv({
+      cls: "np-focus-summary",
+      text: tr("todayFocusSummary", { mins: todayMins, coins: todayCoins, sessions: todaySessions }),
     });
+
+    const logCard = root.createDiv({ cls: "np-card" });
+    if (!data.state.focusHistory.length) {
+      logCard.createDiv({ cls: "np-empty-log", text: tr("noFocusYet") });
+    } else {
+      const wrap = logCard.createDiv({ cls: "np-log-scroll" });
+      const table = wrap.createEl("table", { cls: "np-table" });
+      const thead = table.createEl("thead");
+      const hrow = thead.createEl("tr");
+      hrow.createEl("th", { text: tr("colDate") });
+      hrow.createEl("th", { text: tr("colTask") });
+      hrow.createEl("th", { text: tr("colDuration") });
+      hrow.createEl("th", { text: tr("colCoins") });
+
+      const tbody = table.createEl("tbody");
+      for (const rec of data.state.focusHistory) {
+        const row = tbody.createEl("tr");
+        row.createEl("td", { text: formatShortDate(rec.ts), cls: "np-mono" });
+        const label = rec.label || tr("untitledFocus");
+        row.createEl("td", { text: label.length > 22 ? `${label.slice(0, 21)}…` : label });
+        row.createEl("td", { text: `${rec.minutes}m` });
+        row.createEl("td", { text: `+${rec.coins}`, cls: "np-pos" });
+      }
+    }
   }
 }
 
-function formatRollDate(ts: number): string {
+function formatShortDate(ts: number): string {
   const d = new Date(ts);
   const yy = String(d.getFullYear()).slice(-2);
   const mm = String(d.getMonth() + 1).padStart(2, "0");

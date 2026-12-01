@@ -1,4 +1,5 @@
 import { Notice, Plugin, PluginSettingTab, Setting, type App } from "obsidian";
+import { appendFocusToDailyNote, formatDailyNoteFocusLine } from "./bridge/daily-note.ts";
 import {
   computeSpiralSyncDelta,
   getNautilusSpiralApi,
@@ -6,7 +7,7 @@ import {
   syncWorkLogBaseline,
   type NautilusSpiralApiLike,
 } from "./bridge/nautilus-spiral.ts";
-import { awardFocus } from "./engine/game.ts";
+import { awardFocus, recordFocusSession } from "./engine/game.ts";
 import { PomodoroTimer, type TimerSnapshot } from "./engine/timer.ts";
 import { tr } from "./i18n.ts";
 import {
@@ -17,7 +18,12 @@ import {
   type PomoGameData,
   type RankThemeId,
 } from "./types.ts";
+import { PomoFloatingPill } from "./ui/floating-pill.ts";
 import { PomoGameModal, type GameModalHost } from "./ui/game-modal.ts";
+import {
+  requestDesktopNotificationPermissionIfNeeded,
+  sendDesktopNotification,
+} from "./ui/notify.ts";
 import { playCompleteSound } from "./ui/sound.ts";
 import { PomoStatusBar } from "./ui/status-bar.ts";
 
@@ -25,6 +31,7 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
   private dataModel: PomoGameData = createDefaultData();
   private timer = new PomodoroTimer(25, 5);
   private statusBar: PomoStatusBar | null = null;
+  private floatingPill: PomoFloatingPill | null = null;
   private activeModal: PomoGameModal | null = null;
   private wasSpiralActive = false;
 
@@ -69,6 +76,13 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
         await this.syncSpiralNow(true);
       },
     });
+    this.addCommand({
+      id: "toggle-floating-timer",
+      name: tr("cmdToggleFloating"),
+      callback: async () => {
+        await this.toggleFloatingWidget();
+      },
+    });
 
     this.addSettingTab(new NautilusPomoSettingTab(this.app, this));
 
@@ -92,9 +106,11 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       if (this.dataModel.settings.dataSource !== "standalone") {
         void this.syncSpiralNow(false);
       }
+      this.syncFloatingPill();
       this.refreshAllUi();
     });
 
+    this.syncFloatingPill();
     this.refreshAllUi();
   }
 
@@ -102,6 +118,10 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
     if (this.activeModal) {
       this.activeModal.close();
       this.activeModal = null;
+    }
+    if (this.floatingPill) {
+      this.floatingPill.destroy();
+      this.floatingPill = null;
     }
   }
 
@@ -120,6 +140,41 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
 
   isSpiralLinked(): boolean {
     return this.isSpiralModeSelected() && getNautilusSpiralApi(this.app) !== null;
+  }
+
+  getActiveTaskLabel(): string {
+    if (this.isSpiralLinked()) {
+      const summary = getNautilusSpiralApi(this.app)?.getPomodoroSummary?.(Date.now());
+      return summary?.label || "";
+    }
+    return this.dataModel.state.currentTaskLabel || "";
+  }
+
+  async toggleFloatingWidget(): Promise<void> {
+    this.dataModel.settings.floatingWidget = !this.dataModel.settings.floatingWidget;
+    this.syncFloatingPill();
+    await this.saveAndRefresh();
+  }
+
+  syncFloatingPill(): void {
+    if (this.dataModel.settings.floatingWidget) {
+      if (!this.floatingPill) {
+        this.floatingPill = new PomoFloatingPill(this.dataModel.state.floatingPos, {
+          onToggleStartPause: () => this.toggleTimer(),
+          onSwitchPhase: () => this.switchPhase(),
+          onReset: () => this.resetTimer(),
+          onOpenModal: () => this.openGameModal(),
+          onSavePosition: (pos) => {
+            this.dataModel.state.floatingPos = pos;
+            void this.saveData(this.dataModel);
+          },
+        });
+      }
+      this.refreshStatusBar();
+    } else if (this.floatingPill) {
+      this.floatingPill.destroy();
+      this.floatingPill = null;
+    }
   }
 
   getTimerSnapshot(): TimerSnapshot {
@@ -165,7 +220,10 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       return;
     }
 
-    this.timer.toggleStartPause(Date.now());
+    const nextStatus = this.timer.toggleStartPause(Date.now());
+    if (nextStatus === "running") {
+      requestDesktopNotificationPermissionIfNeeded(this.dataModel.settings.desktopNotifications);
+    }
     this.refreshAllUi();
   }
 
@@ -256,6 +314,14 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       this.dataModel.state.totalFocusMinutes += delta.focusMinutesDelta;
       this.dataModel.state.tickets += delta.ticketsDelta;
       this.dataModel.state.completedSessions += delta.sessionsDelta;
+      if (delta.focusMinutesDelta > 0) {
+        recordFocusSession(this.dataModel, {
+          minutes: delta.focusMinutesDelta,
+          completedSession: delta.sessionsDelta > 0,
+          label: mode === "spiral-pomodoro" ? "Nautilus Spiral · Pomodoro" : "Nautilus Spiral · Focus",
+          source: mode,
+        });
+      }
       await this.saveAndRefresh();
       if (showNotice) {
         new Notice(tr("syncedNotice", { coins: delta.coinsDelta }));
@@ -295,6 +361,14 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
       this.dataModel.state.totalFocusMinutes += delta.focusMinutesDelta;
       this.dataModel.state.tickets += delta.ticketsDelta;
       this.dataModel.state.completedSessions += delta.sessionsDelta;
+      if (delta.focusMinutesDelta > 0) {
+        recordFocusSession(this.dataModel, {
+          minutes: delta.focusMinutesDelta,
+          completedSession: delta.sessionsDelta > 0,
+          label: "Nautilus Spiral (Today Import)",
+          source: this.dataModel.settings.dataSource,
+        });
+      }
       await this.saveAndRefresh();
       new Notice(tr("importedTodayNotice", { coins: delta.coinsDelta }));
     } else {
@@ -317,25 +391,47 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
   private onTick(): void {
     if (!this.isSpiralLinked()) {
       this.wasSpiralActive = false;
-      const done = this.timer.tick(Date.now());
+      const nowMs = Date.now();
+      const done = this.timer.tick(nowMs);
       if (done) {
         playCompleteSound(this.dataModel.settings.soundEnabled);
+        this.statusBar?.triggerCompletePulse();
+        this.floatingPill?.triggerCompletePulse();
         if (done.completedPhase === "work") {
           const gained = awardFocus(this.dataModel, {
             minutes: done.elapsedMinutes,
             completedSession: true,
+            ts: nowMs,
           });
-          new Notice(tr("pomoWorkDoneNotice", { coins: gained }), 6000);
+          const msg = tr("pomoWorkDoneNotice", { coins: gained });
+          new Notice(msg, 6000);
+          sendDesktopNotification(this.dataModel.settings.desktopNotifications, tr("pluginName"), msg);
+          if (this.dataModel.settings.writeToDailyNote) {
+            const startMs = nowMs - done.elapsedMinutes * 60_000;
+            const line = formatDailyNoteFocusLine(
+              startMs,
+              nowMs,
+              done.elapsedMinutes,
+              this.dataModel.state.currentTaskLabel,
+            );
+            void appendFocusToDailyNote(this.app, line, nowMs).then((ok) => {
+              if (!ok) new Notice(tr("dailyNoteMissingNotice"));
+            });
+          }
           void this.saveAndRefresh();
           return;
         } else {
-          new Notice(tr("pomoBreakDoneNotice"), 5000);
+          const msg = tr("pomoBreakDoneNotice");
+          new Notice(msg, 5000);
+          sendDesktopNotification(this.dataModel.settings.desktopNotifications, tr("pluginName"), msg);
         }
       }
     } else {
       const api = getNautilusSpiralApi(this.app);
       const active = Boolean(api?.getPomodoroSummary?.(Date.now()));
       if (this.wasSpiralActive && !active) {
+        this.statusBar?.triggerCompletePulse();
+        this.floatingPill?.triggerCompletePulse();
         void this.syncSpiralNow(true);
       }
       this.wasSpiralActive = active;
@@ -345,15 +441,25 @@ export default class NautilusPomoPlugin extends Plugin implements GameModalHost 
   }
 
   private refreshStatusBar(): void {
-    if (!this.statusBar) return;
     const snap = this.getTimerSnapshot();
-    this.statusBar.update(this.dataModel, {
-      phase: snap.phase,
-      status: snap.status,
-      remainingMs: snap.remainingMs,
-      progress: snap.progress,
-      isSpiralLinked: this.isSpiralLinked(),
-    });
+    if (this.statusBar) {
+      this.statusBar.update(this.dataModel, {
+        phase: snap.phase,
+        status: snap.status,
+        remainingMs: snap.remainingMs,
+        progress: snap.progress,
+        isSpiralLinked: this.isSpiralLinked(),
+      });
+    }
+    if (this.floatingPill) {
+      this.floatingPill.update(this.dataModel, {
+        phase: snap.phase,
+        status: snap.status,
+        remainingMs: snap.remainingMs,
+        progress: snap.progress,
+        taskLabel: this.getActiveTaskLabel(),
+      });
+    }
   }
 
   private refreshAllUi(): void {
@@ -538,11 +644,43 @@ class NautilusPomoSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName(tr("settingDesktopNotify"))
+      .setDesc(tr("settingDesktopNotifyDesc"))
+      .addToggle((tog) =>
+        tog.setValue(data.settings.desktopNotifications).onChange(async (val) => {
+          data.settings.desktopNotifications = val;
+          if (val) requestDesktopNotificationPermissionIfNeeded(true);
+          await this.plugin.saveAndRefresh();
+        }),
+      );
+
+    new Setting(containerEl)
       .setName(tr("settingShowRank"))
       .setDesc(tr("settingShowRankDesc"))
       .addToggle((tog) =>
         tog.setValue(data.settings.showRankInStatusBar).onChange(async (val) => {
           data.settings.showRankInStatusBar = val;
+          await this.plugin.saveAndRefresh();
+        }),
+      );
+
+    new Setting(containerEl)
+      .setName(tr("settingFloatingWidget"))
+      .setDesc(tr("settingFloatingWidgetDesc"))
+      .addToggle((tog) =>
+        tog.setValue(data.settings.floatingWidget).onChange(async (val) => {
+          data.settings.floatingWidget = val;
+          this.plugin.syncFloatingPill();
+          await this.plugin.saveAndRefresh();
+        }),
+      );
+
+    new Setting(containerEl)
+      .setName(tr("settingWriteDailyNote"))
+      .setDesc(tr("settingWriteDailyNoteDesc"))
+      .addToggle((tog) =>
+        tog.setValue(data.settings.writeToDailyNote).onChange(async (val) => {
+          data.settings.writeToDailyNote = val;
           await this.plugin.saveAndRefresh();
         }),
       );

@@ -24,7 +24,46 @@ __export(main_exports, {
   default: () => NautilusPomoPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian3 = require("obsidian");
+var import_obsidian4 = require("obsidian");
+
+// src/bridge/daily-note.ts
+var import_obsidian = require("obsidian");
+
+// src/engine/daily-note-format.ts
+function formatDailyNoteFocusLine(startMs, endMs, minutes, label = "") {
+  const s = formatHHMM(startMs);
+  const e = formatHHMM(endMs);
+  const mins = Math.max(1, Math.round(minutes));
+  const cleanLabel = label.trim().replace(/\s+/g, " ");
+  return cleanLabel ? `- 🍅 ${s}–${e} · ${mins}m · ${cleanLabel}` : `- 🍅 ${s}–${e} · ${mins}m`;
+}
+function formatHHMM(ms) {
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+// src/bridge/daily-note.ts
+function resolveTodayDailyNotePath(app, nowMs = Date.now()) {
+  const internalPlugins = app.internalPlugins;
+  const opts = internalPlugins?.plugins?.["daily-notes"]?.instance?.options;
+  const folder = String(opts?.folder || "").trim().replace(/\/+$/, "");
+  const fmt = String(opts?.format || "YYYY-MM-DD").trim() || "YYYY-MM-DD";
+  const momentFn = import_obsidian.moment;
+  const fileName = `${momentFn(nowMs).format(fmt)}.md`;
+  return folder ? `${folder}/${fileName}` : fileName;
+}
+async function appendFocusToDailyNote(app, line, nowMs = Date.now()) {
+  const path = resolveTodayDailyNotePath(app, nowMs);
+  const file = app.vault.getAbstractFileByPath(path);
+  if (!(file instanceof import_obsidian.TFile)) {
+    return false;
+  }
+  await app.vault.append(file, `
+${line}`);
+  return true;
+}
 
 // src/bridge/nautilus-spiral.ts
 var MAX_RETENTION_DAYS = 60;
@@ -427,6 +466,7 @@ function formatRankLabel(rank, useZh = false) {
 
 // src/engine/game.ts
 var MAX_ROLL_HISTORY = 100;
+var MAX_FOCUS_HISTORY = 100;
 var DICE_MULTIPLIERS = Object.freeze({
   1: -4,
   2: -2,
@@ -450,6 +490,20 @@ function canRollDice(data) {
   }
   return { ok: true };
 }
+function recordFocusSession(data, input) {
+  const mins = Math.max(0, Math.floor(Number.isFinite(input.minutes) ? input.minutes : 0));
+  if (mins <= 0) return null;
+  const rec = {
+    ts: input.ts ?? Date.now(),
+    minutes: mins,
+    coins: mins,
+    label: (input.label ?? data.state.currentTaskLabel ?? "").trim(),
+    completed: input.completedSession,
+    source: input.source ?? data.settings.dataSource
+  };
+  data.state.focusHistory = [rec, ...data.state.focusHistory].slice(0, MAX_FOCUS_HISTORY);
+  return rec;
+}
 function awardFocus(data, input) {
   const mins = Math.max(0, Math.floor(Number.isFinite(input.minutes) ? input.minutes : 0));
   data.state.coins += mins;
@@ -461,6 +515,7 @@ function awardFocus(data, input) {
   } else if (input.ticketsOverride && input.ticketsOverride > 0) {
     data.state.tickets += Math.floor(input.ticketsOverride);
   }
+  recordFocusSession(data, input);
   return mins;
 }
 function rollDice(data, betInput, opts = {}) {
@@ -497,6 +552,59 @@ function rollDice(data, betInput, opts = {}) {
   };
   data.state.rollHistory = [record, ...data.state.rollHistory].slice(0, MAX_ROLL_HISTORY);
   return { ok: true, record };
+}
+function computeRollStats(historyNewestFirst) {
+  const totalRolls = historyNewestFirst.length;
+  if (totalRolls === 0) {
+    return {
+      totalRolls: 0,
+      winCount: 0,
+      winRatePct: 0,
+      biggestWin: 0,
+      biggestLoss: 0,
+      currentStreak: { type: "none", count: 0 },
+      bestWinStreak: 0
+    };
+  }
+  let winCount = 0;
+  let biggestWin = 0;
+  let biggestLoss = 0;
+  for (const r of historyNewestFirst) {
+    if (r.multiplier > 0) winCount += 1;
+    if (r.appliedDelta > biggestWin) biggestWin = r.appliedDelta;
+    if (r.appliedDelta < biggestLoss) biggestLoss = r.appliedDelta;
+  }
+  const firstIsWin = historyNewestFirst[0].multiplier > 0;
+  let streakCount = 0;
+  for (const r of historyNewestFirst) {
+    if (r.multiplier > 0 === firstIsWin) {
+      streakCount += 1;
+    } else {
+      break;
+    }
+  }
+  let bestWinStreak = 0;
+  let run = 0;
+  for (let i = historyNewestFirst.length - 1; i >= 0; i--) {
+    if (historyNewestFirst[i].multiplier > 0) {
+      run += 1;
+      if (run > bestWinStreak) bestWinStreak = run;
+    } else {
+      run = 0;
+    }
+  }
+  return {
+    totalRolls,
+    winCount,
+    winRatePct: Math.round(winCount / totalRolls * 100),
+    biggestWin,
+    biggestLoss,
+    currentStreak: {
+      type: firstIsWin ? "win" : "loss",
+      count: streakCount
+    },
+    bestWinStreak
+  };
 }
 function prestigeForCrown(data) {
   const rank = resolveRank(data.state.coins, data.settings.rankTheme);
@@ -612,7 +720,7 @@ function formatCountdown(remainingMs) {
 }
 
 // src/i18n.ts
-var import_obsidian = require("obsidian");
+var import_obsidian2 = require("obsidian");
 function isZhLocale() {
   try {
     const lang = (window?.localStorage?.getItem("language") || "").toLowerCase();
@@ -620,7 +728,7 @@ function isZhLocale() {
     if (lang.startsWith("en")) return false;
   } catch {
   }
-  const mLocale = typeof import_obsidian.moment?.locale === "function" ? import_obsidian.moment.locale().toLowerCase() : "";
+  const mLocale = typeof import_obsidian2.moment?.locale === "function" ? import_obsidian2.moment.locale().toLowerCase() : "";
   return mLocale.startsWith("zh");
 }
 var MESSAGES = {
@@ -631,6 +739,7 @@ var MESSAGES = {
     cmdSwitchPhase: "Switch Work / Break",
     cmdReset: "Reset Pomodoro",
     cmdSyncSpiral: "Sync Nautilus Spiral now",
+    cmdToggleFloating: "Toggle floating mini timer",
     phaseWork: "Work",
     phaseBreak: "Break",
     linkedSpiral: "Linked to Nautilus Spiral",
@@ -641,6 +750,9 @@ var MESSAGES = {
     importedTodayNotice: "Imported today's focus: +{coins} coins",
     workMinLabel: "Work (min)",
     breakMinLabel: "Break (min)",
+    taskPlaceholder: "What are you focusing on? (optional)",
+    activeTaskPrefix: "Task:",
+    pinFloatingTooltip: "Toggle floating mini timer",
     achievements: "Achievements",
     currentRank: "Current Rank",
     totalLabel: "Total",
@@ -657,7 +769,6 @@ var MESSAGES = {
     noCoinsHint: "Focus first to earn coins before rolling",
     betPlaceholder: "Bet ({min}–{max})",
     rollBtn: "Roll!",
-    rollingBtn: "Rolling...",
     viewMore: "View More",
     backBtn: "Back",
     focusVsDice: "Focus +{focus} / Dice {dice}",
@@ -667,18 +778,31 @@ var MESSAGES = {
     rankLadder: "Rank Ladder",
     colRank: "Rank",
     colStar: "Star",
-    colCoinsReq: "Coins required",
-    rollLogTitle: "Roll Log",
+    colCoinsReq: "Coins range",
+    rollLogTitle: "Activity & Logs",
+    tabRollLog: "🎲 Roll Log",
+    tabFocusLog: "🍅 Focus Log",
+    statRolls: "Rolls",
+    statWinRate: "Win Rate",
+    statBestWorst: "Best / Worst",
+    statStreak: "Streak",
     leverageTrend: "Leverage Trend",
     noRollsYet: "No dice rolls yet.",
+    noFocusYet: "No focus sessions recorded yet.",
+    todayFocusSummary: "Today: {mins}m · +{coins} coins · {sessions} sessions",
     colDate: "Date",
     colRoll: "Roll",
     colBet: "Bet",
     colOutcome: "Outcome",
+    colTask: "Task",
+    colDuration: "Duration",
+    colCoins: "Coins",
+    untitledFocus: "Untitled focus",
     oddsLine: "Odds: (1: -4x) (2: -2x) (3: -1x) (4: -0.5x) (5: +0.5x) (6: +1x) (7: +2x) (8: +4x)",
     pomoWorkDoneNotice: "Focus complete! +{coins} coins",
     pomoBreakDoneNotice: "Break finished! Ready to focus.",
     partialWorkNotice: "Partial focus logged: +{coins} coins",
+    dailyNoteMissingNotice: "Today's Daily Note was not found; skipped write-back.",
     statusTooltip: "Click timer: Start/Pause · Click coins: Open Game · Right-click: Work/Break · Shift+Click: Reset",
     statusTooltipSpiral: "Synced with Nautilus Spiral · Click timer: Start/Stop · Click coins: Open Game",
     settingsTitle: "Nautilus Pomo Settings",
@@ -702,10 +826,16 @@ var MESSAGES = {
     settingBreakMin: "Default break duration (min)",
     settingSound: "Sound effects",
     settingSoundDesc: "Play subtle synthesized audio cues on completion, dice roll, and prestige.",
+    settingDesktopNotify: "Desktop notifications",
+    settingDesktopNotifyDesc: "Show a system notification when a focus or break session finishes.",
     settingShowRank: "Show rank in status bar",
     settingShowRankDesc: "Display current rank icon next to your coin count in the status bar.",
+    settingFloatingWidget: "Floating mini timer pill",
+    settingFloatingWidgetDesc: "Keep a draggable mini timer visible over Obsidian panes.",
+    settingWriteDailyNote: "Write completed sessions to Daily Note",
+    settingWriteDailyNoteDesc: "Standalone mode only: append `- 🍅 HH:MM–HH:MM · Xm` to today's existing Daily Note.",
     settingResetData: "Reset save data",
-    settingResetDataDesc: "Clear coins, crowns, tickets, and roll history back to zero.",
+    settingResetDataDesc: "Clear coins, crowns, tickets, and roll/focus history back to zero.",
     btnResetData: "Reset all data",
     btnResetConfirm: "Click again to confirm",
     resetDoneNotice: "Nautilus Pomo data has been reset.",
@@ -718,6 +848,7 @@ var MESSAGES = {
     cmdSwitchPhase: "切换工作 / 休息",
     cmdReset: "重置番茄钟",
     cmdSyncSpiral: "立即同步螺旋日程专注时长",
+    cmdToggleFloating: "显示 / 隐藏悬浮迷你番茄钟",
     phaseWork: "专注",
     phaseBreak: "休息",
     linkedSpiral: "已联动螺旋日程",
@@ -728,6 +859,9 @@ var MESSAGES = {
     importedTodayNotice: "已导入今日历史专注：+{coins} 硬币",
     workMinLabel: "专注 (分钟)",
     breakMinLabel: "休息 (分钟)",
+    taskPlaceholder: "正在专注做什么？（可选）",
+    activeTaskPrefix: "当前任务：",
+    pinFloatingTooltip: "固定 / 取消悬浮迷你番茄钟",
     achievements: "段位成就",
     currentRank: "当前段位",
     totalLabel: "总计",
@@ -744,7 +878,6 @@ var MESSAGES = {
     noCoinsHint: "先专注攒点硬币再来摇骰子吧",
     betPlaceholder: "下注 ({min}–{max})",
     rollBtn: "掷骰!",
-    rollingBtn: "掷骰中...",
     viewMore: "查看战绩",
     backBtn: "返回",
     focusVsDice: "专注产出 +{focus} / 骰子盈亏 {dice}",
@@ -754,18 +887,31 @@ var MESSAGES = {
     rankLadder: "段位阶梯",
     colRank: "段位",
     colStar: "星级",
-    colCoinsReq: "所需硬币",
-    rollLogTitle: "战绩明细",
+    colCoinsReq: "硬币区间",
+    rollLogTitle: "战绩与专注记录",
+    tabRollLog: "🎲 掷骰战绩",
+    tabFocusLog: "🍅 专注记录",
+    statRolls: "总把数",
+    statWinRate: "胜率",
+    statBestWorst: "最高 / 最惨",
+    statStreak: "当前连势",
     leverageTrend: "倍率走势",
     noRollsYet: "还没有掷骰记录。",
+    noFocusYet: "还没有记录到专注时段。",
+    todayFocusSummary: "今日累计：{mins} 分钟 · +{coins} 硬币 · {sessions} 轮",
     colDate: "时间",
     colRoll: "点数",
     colBet: "下注",
     colOutcome: "盈亏",
+    colTask: "任务",
+    colDuration: "时长",
+    colCoins: "硬币",
+    untitledFocus: "自由专注",
     oddsLine: "赔率：(1: -4x) (2: -2x) (3: -1x) (4: -0.5x) (5: +0.5x) (6: +1x) (7: +2x) (8: +4x)",
     pomoWorkDoneNotice: "专注完成！+{coins} 硬币",
     pomoBreakDoneNotice: "休息结束，准备开始下一轮专注。",
     partialWorkNotice: "已记录中途专注：+{coins} 硬币",
+    dailyNoteMissingNotice: "未找到今日日记文件，跳过写回。",
     statusTooltip: "点击计时：开始/暂停 · 点击硬币：打开面板 · 右键：切工作/休息 · Shift+点击：重置",
     statusTooltipSpiral: "已联动螺旋日程 · 点击计时：开始/停止 · 点击硬币：打开面板",
     settingsTitle: "Nautilus Pomo 设置",
@@ -789,10 +935,16 @@ var MESSAGES = {
     settingBreakMin: "默认休息时长（分钟）",
     settingSound: "微音效提示",
     settingSoundDesc: "在完成专注、掷骰和转生时播放轻柔的合成音效。",
+    settingDesktopNotify: "系统桌面通知",
+    settingDesktopNotifyDesc: "专注或休息倒计时结束时弹出系统级通知提醒（离开 Obsidian 也能看到）。",
     settingShowRank: "状态栏显示段位图标",
     settingShowRankDesc: "在状态栏硬币数量旁显示当前段位徽标。",
+    settingFloatingWidget: "悬浮迷你番茄钟",
+    settingFloatingWidgetDesc: "在界面角落保留一个可拖动的迷你计时胶囊，防止计时器脱离视线。",
+    settingWriteDailyNote: "将完成的专注写回今日日记",
+    settingWriteDailyNoteDesc: "仅独立模式生效：完成一轮后向已存在的今日日记末尾追加 `- 🍅 HH:MM–HH:MM · Xm`。",
     settingResetData: "重置存档数据",
-    settingResetDataDesc: "清空当前硬币、皇冠、骰子券与历史战绩。",
+    settingResetDataDesc: "清空当前硬币、皇冠、骰子券与历史战绩 / 专注记录。",
     btnResetData: "清空全部数据",
     btnResetConfirm: "再次点击确认清空",
     resetDoneNotice: "已重置 Nautilus Pomo 存档数据。",
@@ -831,7 +983,10 @@ function createDefaultData() {
       dataSource: "standalone",
       rankTheme: "classic",
       soundEnabled: true,
-      showRankInStatusBar: true
+      desktopNotifications: true,
+      showRankInStatusBar: true,
+      floatingWidget: false,
+      writeToDailyNote: false
     },
     state: {
       coins: 0,
@@ -841,7 +996,10 @@ function createDefaultData() {
       totalDiceNet: 0,
       totalFocusMinutes: 0,
       completedSessions: 0,
+      currentTaskLabel: "",
+      floatingPos: null,
       rollHistory: [],
+      focusHistory: [],
       spiralSync: createEmptySpiralSyncState()
     }
   };
@@ -864,7 +1022,10 @@ function normalizeData(raw) {
       base.settings.rankTheme = s.rankTheme;
     }
     if (typeof s.soundEnabled === "boolean") base.settings.soundEnabled = s.soundEnabled;
+    if (typeof s.desktopNotifications === "boolean") base.settings.desktopNotifications = s.desktopNotifications;
     if (typeof s.showRankInStatusBar === "boolean") base.settings.showRankInStatusBar = s.showRankInStatusBar;
+    if (typeof s.floatingWidget === "boolean") base.settings.floatingWidget = s.floatingWidget;
+    if (typeof s.writeToDailyNote === "boolean") base.settings.writeToDailyNote = s.writeToDailyNote;
   }
   if (src.state && typeof src.state === "object") {
     const st = src.state;
@@ -875,8 +1036,20 @@ function normalizeData(raw) {
     base.state.totalDiceNet = Number.isFinite(Number(st.totalDiceNet)) ? Math.trunc(Number(st.totalDiceNet)) : 0;
     base.state.totalFocusMinutes = nonNegInt(st.totalFocusMinutes, 0);
     base.state.completedSessions = nonNegInt(st.completedSessions, 0);
+    if (typeof st.currentTaskLabel === "string") {
+      base.state.currentTaskLabel = st.currentTaskLabel.slice(0, 120);
+    }
+    if (st.floatingPos && typeof st.floatingPos === "object" && Number.isFinite(Number(st.floatingPos.x)) && Number.isFinite(Number(st.floatingPos.y))) {
+      base.state.floatingPos = {
+        x: Math.round(Number(st.floatingPos.x)),
+        y: Math.round(Number(st.floatingPos.y))
+      };
+    }
     if (Array.isArray(st.rollHistory)) {
       base.state.rollHistory = st.rollHistory.filter((r) => Boolean(r && typeof r === "object" && Number.isFinite(Number(r.roll)))).slice(0, 100);
+    }
+    if (Array.isArray(st.focusHistory)) {
+      base.state.focusHistory = st.focusHistory.filter((f) => Boolean(f && typeof f === "object" && Number.isFinite(Number(f.minutes)))).slice(0, 100);
     }
     if (st.spiralSync && typeof st.spiralSync === "object") {
       const sp = st.spiralSync;
@@ -917,8 +1090,157 @@ function nonNegInt(value, fallback) {
   return Math.max(0, Math.floor(n));
 }
 
+// src/ui/floating-pill.ts
+var SVG_NS = "http://www.w3.org/2000/svg";
+var RING_R = 6;
+var RING_CIRC = 2 * Math.PI * RING_R;
+var PomoFloatingPill = class {
+  constructor(pos, handlers) {
+    this.pulseTimer = null;
+    this.dragging = false;
+    this.didMove = false;
+    this.dragStartX = 0;
+    this.dragStartY = 0;
+    this.origLeft = 0;
+    this.origTop = 0;
+    this.handlers = handlers;
+    this.el = document.body.createDiv({ cls: "np-floating-pill" });
+    this.applyPosition(pos);
+    const timerGroup = this.el.createSpan({ cls: "np-float-timer" });
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("class", "np-status-ring");
+    const bgCircle = document.createElementNS(SVG_NS, "circle");
+    bgCircle.setAttribute("cx", "8");
+    bgCircle.setAttribute("cy", "8");
+    bgCircle.setAttribute("r", String(RING_R));
+    bgCircle.setAttribute("class", "np-status-ring-bg");
+    svg.appendChild(bgCircle);
+    this.ringProgressEl = document.createElementNS(SVG_NS, "circle");
+    this.ringProgressEl.setAttribute("cx", "8");
+    this.ringProgressEl.setAttribute("cy", "8");
+    this.ringProgressEl.setAttribute("r", String(RING_R));
+    this.ringProgressEl.setAttribute("stroke-dasharray", RING_CIRC.toFixed(2));
+    this.ringProgressEl.setAttribute("stroke-dashoffset", RING_CIRC.toFixed(2));
+    this.ringProgressEl.setAttribute("class", "np-status-ring-fg");
+    svg.appendChild(this.ringProgressEl);
+    timerGroup.appendChild(svg);
+    this.timeEl = timerGroup.createSpan({ cls: "np-status-time", text: "25:00" });
+    this.taskEl = this.el.createSpan({ cls: "np-float-task", text: "" });
+    this.taskEl.hide();
+    const metaGroup = this.el.createSpan({ cls: "np-status-meta" });
+    this.coinEl = metaGroup.createSpan({ cls: "np-status-coins", text: "🪙 0" });
+    this.el.addEventListener("pointerdown", (evt) => {
+      if (evt.button !== 0) return;
+      this.dragging = true;
+      this.didMove = false;
+      this.dragStartX = evt.clientX;
+      this.dragStartY = evt.clientY;
+      const rect = this.el.getBoundingClientRect();
+      this.origLeft = rect.left;
+      this.origTop = rect.top;
+      this.el.setPointerCapture(evt.pointerId);
+    });
+    this.el.addEventListener("pointermove", (evt) => {
+      if (!this.dragging) return;
+      const dx = evt.clientX - this.dragStartX;
+      const dy = evt.clientY - this.dragStartY;
+      if (!this.didMove && Math.hypot(dx, dy) < 5) return;
+      this.didMove = true;
+      this.applyClampedCoords(this.origLeft + dx, this.origTop + dy);
+    });
+    this.el.addEventListener("pointerup", (evt) => {
+      if (!this.dragging) return;
+      this.dragging = false;
+      try {
+        this.el.releasePointerCapture(evt.pointerId);
+      } catch {
+      }
+      if (this.didMove) {
+        const rect = this.el.getBoundingClientRect();
+        this.handlers.onSavePosition({ x: Math.round(rect.left), y: Math.round(rect.top) });
+        return;
+      }
+      this.clearCompletePulse();
+      if (evt.metaKey || evt.ctrlKey || metaGroup.contains(evt.target)) {
+        this.handlers.onOpenModal();
+      } else if (evt.shiftKey) {
+        this.handlers.onReset();
+      } else {
+        this.handlers.onToggleStartPause();
+      }
+    });
+    this.el.addEventListener("contextmenu", (evt) => {
+      evt.preventDefault();
+      this.clearCompletePulse();
+      if (evt.ctrlKey || evt.metaKey) {
+        this.handlers.onOpenModal();
+      } else {
+        this.handlers.onSwitchPhase();
+      }
+    });
+    this.onResizeBound = () => {
+      const rect = this.el.getBoundingClientRect();
+      this.applyClampedCoords(rect.left, rect.top);
+    };
+    window.addEventListener("resize", this.onResizeBound);
+  }
+  update(data, view) {
+    const dashOffset = RING_CIRC * (1 - Math.min(1, Math.max(0, view.progress)));
+    this.ringProgressEl.setAttribute("stroke-dashoffset", dashOffset.toFixed(2));
+    this.el.toggleClass("is-running", view.status === "running");
+    this.el.toggleClass("is-paused", view.status === "paused");
+    this.el.toggleClass("is-break", view.phase === "break");
+    this.timeEl.setText(formatCountdown(view.remainingMs));
+    this.coinEl.setText(`🪙 ${data.state.coins}`);
+    const cleanTask = view.taskLabel.trim();
+    if (cleanTask) {
+      this.taskEl.setText(cleanTask.length > 16 ? `${cleanTask.slice(0, 15)}…` : cleanTask);
+      this.taskEl.show();
+    } else {
+      this.taskEl.hide();
+    }
+  }
+  triggerCompletePulse() {
+    this.clearCompletePulse();
+    this.el.addClass("is-done-pulse");
+    this.pulseTimer = window.setTimeout(() => {
+      this.clearCompletePulse();
+    }, 6e3);
+  }
+  clearCompletePulse() {
+    if (this.pulseTimer !== null) {
+      window.clearTimeout(this.pulseTimer);
+      this.pulseTimer = null;
+    }
+    this.el.removeClass("is-done-pulse");
+  }
+  destroy() {
+    this.clearCompletePulse();
+    window.removeEventListener("resize", this.onResizeBound);
+    this.el.remove();
+  }
+  applyPosition(pos) {
+    if (pos) {
+      this.applyClampedCoords(pos.x, pos.y);
+    } else {
+      const defaultX = Math.max(16, window.innerWidth - 220);
+      const defaultY = 48;
+      this.applyClampedCoords(defaultX, defaultY);
+    }
+  }
+  applyClampedCoords(x, y) {
+    const maxX = Math.max(8, window.innerWidth - (this.el.offsetWidth || 160) - 8);
+    const maxY = Math.max(8, window.innerHeight - (this.el.offsetHeight || 36) - 8);
+    const cx = Math.min(maxX, Math.max(8, Math.round(x)));
+    const cy = Math.min(maxY, Math.max(8, Math.round(y)));
+    this.el.style.left = `${cx}px`;
+    this.el.style.top = `${cy}px`;
+  }
+};
+
 // src/ui/game-modal.ts
-var import_obsidian2 = require("obsidian");
+var import_obsidian3 = require("obsidian");
 
 // src/ui/sound.ts
 var sharedCtx = null;
@@ -1007,7 +1329,7 @@ function playPrestigeSound(enabled) {
 }
 
 // src/ui/trend-chart.ts
-var SVG_NS = "http://www.w3.org/2000/svg";
+var SVG_NS2 = "http://www.w3.org/2000/svg";
 function renderLeverageTrendSvg(container, historyNewestFirst) {
   container.empty();
   const recent = historyNewestFirst.slice(0, 30).reverse();
@@ -1019,7 +1341,7 @@ function renderLeverageTrendSvg(container, historyNewestFirst) {
   const padB = 14;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
-  const svg = document.createElementNS(SVG_NS, "svg");
+  const svg = document.createElementNS(SVG_NS2, "svg");
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.setAttribute("class", "np-trend-svg");
   const yMap = (mult) => {
@@ -1036,14 +1358,14 @@ function renderLeverageTrendSvg(container, historyNewestFirst) {
   ];
   for (const lvl of yLevels) {
     const y = yMap(lvl.val);
-    const line = document.createElementNS(SVG_NS, "line");
+    const line = document.createElementNS(SVG_NS2, "line");
     line.setAttribute("x1", String(padL));
     line.setAttribute("x2", String(W - padR));
     line.setAttribute("y1", y.toFixed(1));
     line.setAttribute("y2", y.toFixed(1));
     line.setAttribute("class", lvl.isZero ? "np-trend-zero" : "np-trend-grid");
     svg.appendChild(line);
-    const text = document.createElementNS(SVG_NS, "text");
+    const text = document.createElementNS(SVG_NS2, "text");
     text.setAttribute("x", String(padL - 6));
     text.setAttribute("y", (y + 3.5).toFixed(1));
     text.setAttribute("text-anchor", "end");
@@ -1059,7 +1381,7 @@ function renderLeverageTrendSvg(container, historyNewestFirst) {
       rec
     }));
     for (const pt of points) {
-      const vline = document.createElementNS(SVG_NS, "line");
+      const vline = document.createElementNS(SVG_NS2, "line");
       vline.setAttribute("x1", pt.x.toFixed(1));
       vline.setAttribute("x2", pt.x.toFixed(1));
       vline.setAttribute("y1", String(padT));
@@ -1068,7 +1390,7 @@ function renderLeverageTrendSvg(container, historyNewestFirst) {
       svg.appendChild(vline);
     }
     if (points.length >= 2) {
-      const poly = document.createElementNS(SVG_NS, "polyline");
+      const poly = document.createElementNS(SVG_NS2, "polyline");
       poly.setAttribute(
         "points",
         points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")
@@ -1077,12 +1399,12 @@ function renderLeverageTrendSvg(container, historyNewestFirst) {
       svg.appendChild(poly);
     }
     for (const pt of points) {
-      const circle = document.createElementNS(SVG_NS, "circle");
+      const circle = document.createElementNS(SVG_NS2, "circle");
       circle.setAttribute("cx", pt.x.toFixed(1));
       circle.setAttribute("cy", pt.y.toFixed(1));
       circle.setAttribute("r", Math.abs(pt.rec.multiplier) >= 4 || points.length <= 12 ? "3.2" : "2.2");
       circle.setAttribute("class", pt.rec.multiplier >= 0 ? "np-trend-dot-pos" : "np-trend-dot-neg");
-      const title = document.createElementNS(SVG_NS, "title");
+      const title = document.createElementNS(SVG_NS2, "title");
       const sign = pt.rec.appliedDelta >= 0 ? "+" : "";
       title.textContent = `Roll ${pt.rec.roll} (${pt.rec.multiplier > 0 ? "+" : ""}${pt.rec.multiplier}x) · Bet ${pt.rec.bet} → ${sign}${pt.rec.appliedDelta}`;
       circle.appendChild(title);
@@ -1093,10 +1415,11 @@ function renderLeverageTrendSvg(container, historyNewestFirst) {
 }
 
 // src/ui/game-modal.ts
-var PomoGameModal = class extends import_obsidian2.Modal {
+var PomoGameModal = class extends import_obsidian3.Modal {
   constructor(app, host) {
     super(app);
     this.viewMode = "main";
+    this.logTab = "rolls";
     this.lastBanner = null;
     this.rolling = false;
     this.rollAnimInterval = null;
@@ -1146,8 +1469,19 @@ var PomoGameModal = class extends import_obsidian2.Modal {
     const rank = resolveRank(data.state.coins, data.settings.rankTheme);
     const header = root.createDiv({ cls: "np-modal-header" });
     header.createEl("h3", { text: `🍅 ${tr("pluginName")}`, cls: "np-modal-title" });
+    const headerActions = header.createDiv({ cls: "np-header-actions" });
+    const pinBtn = headerActions.createEl("button", {
+      cls: `np-pin-btn ${data.settings.floatingWidget ? "is-pinned" : ""}`,
+      text: "📌"
+    });
+    pinBtn.setAttribute("title", tr("pinFloatingTooltip"));
+    pinBtn.setAttribute("aria-label", tr("pinFloatingTooltip"));
+    pinBtn.addEventListener("click", async () => {
+      await this.host.toggleFloatingWidget();
+      this.render();
+    });
     const snap = this.host.getTimerSnapshot();
-    const timerBtn = header.createEl("button", {
+    const timerBtn = headerActions.createEl("button", {
       cls: `np-timer-pill ${snap.status === "running" ? "is-running" : ""}`
     });
     this.countdownEl = timerBtn;
@@ -1171,12 +1505,18 @@ var PomoGameModal = class extends import_obsidian2.Modal {
         await this.host.syncSpiralNow(true);
         this.render();
       });
+      const activeLabel = this.host.getActiveTaskLabel();
+      if (activeLabel) {
+        durCard.createDiv({
+          cls: "np-spiral-task",
+          text: `${tr("activeTaskPrefix")} ${activeLabel}`
+        });
+      }
     } else {
       if (this.host.isSpiralModeSelected()) {
         durCard.createDiv({ cls: "np-fallback-note", text: tr("spiralMissingFallback") });
       }
-      const durTitle = durCard.createDiv({ cls: "np-card-title", text: "⏳ " + (useZh ? "番茄时长" : "Durations") });
-      void durTitle;
+      durCard.createDiv({ cls: "np-card-title", text: "⏳ " + (useZh ? "番茄时长与任务" : "Durations & Task") });
       const row = durCard.createDiv({ cls: "np-duration-row" });
       const workGroup = row.createDiv({ cls: "np-input-group" });
       workGroup.createSpan({ text: tr("workMinLabel"), cls: "np-input-label" });
@@ -1205,6 +1545,23 @@ var PomoGameModal = class extends import_obsidian2.Modal {
       };
       workInput.addEventListener("change", commitDurations);
       breakInput.addEventListener("change", commitDurations);
+      const taskRow = durCard.createDiv({ cls: "np-task-row" });
+      const taskInput = taskRow.createEl("input", {
+        type: "text",
+        cls: "np-task-input",
+        placeholder: tr("taskPlaceholder"),
+        value: data.state.currentTaskLabel
+      });
+      taskInput.maxLength = 120;
+      const saveTask = async () => {
+        const next = taskInput.value.trim();
+        if (next !== data.state.currentTaskLabel) {
+          data.state.currentTaskLabel = next;
+          await this.host.saveAndRefresh();
+        }
+      };
+      taskInput.addEventListener("change", saveTask);
+      taskInput.addEventListener("blur", saveTask);
     }
     const achCard = root.createDiv({ cls: "np-card" });
     achCard.createDiv({ cls: "np-card-title", text: `🏆 ${tr("achievements")}` });
@@ -1334,7 +1691,7 @@ var PomoGameModal = class extends import_obsidian2.Modal {
       if (this.rolling) return;
       const bet = Math.floor(Number(betInput.value));
       if (!Number.isFinite(bet) || bet < 1 || bet > maxBet) {
-        new import_obsidian2.Notice(tr("rollInvalidBet", { max: maxBet }));
+        new import_obsidian3.Notice(tr("rollInvalidBet", { max: maxBet }));
         return;
       }
       this.rolling = true;
@@ -1388,7 +1745,8 @@ var PomoGameModal = class extends import_obsidian2.Modal {
       }
       trEl.createEl("td", { text: `${step.icon} ${useZh ? step.zhTierName : step.tierName}` });
       trEl.createEl("td", { text: step.romanStar || "★" });
-      trEl.createEl("td", { text: `${step.minCoins} ${tr("coinsUnit")}` });
+      const rangeText = step.nextCoins !== null ? `${step.minCoins} → ${step.nextCoins}` : `${step.minCoins}+ (👑)`;
+      trEl.createEl("td", { text: rangeText, cls: "np-mono" });
     }
     if (activeRowEl) {
       window.requestAnimationFrame(() => {
@@ -1399,12 +1757,58 @@ var PomoGameModal = class extends import_obsidian2.Modal {
   renderLogView(root) {
     const data = this.host.getData();
     const header = root.createDiv({ cls: "np-modal-header" });
-    header.createEl("h3", { text: `🎲 ${tr("rollLogTitle")}`, cls: "np-modal-title" });
+    header.createEl("h3", { text: `📊 ${tr("rollLogTitle")}`, cls: "np-modal-title" });
     const backBtn = header.createEl("button", { cls: "np-btn np-btn-ghost", text: tr("backBtn") });
     backBtn.addEventListener("click", () => {
       this.viewMode = "main";
       this.render();
     });
+    const tabs = root.createDiv({ cls: "np-tabs" });
+    const rollsTabBtn = tabs.createEl("button", {
+      cls: `np-tab ${this.logTab === "rolls" ? "is-active" : ""}`,
+      text: tr("tabRollLog")
+    });
+    const focusTabBtn = tabs.createEl("button", {
+      cls: `np-tab ${this.logTab === "focus" ? "is-active" : ""}`,
+      text: tr("tabFocusLog")
+    });
+    rollsTabBtn.addEventListener("click", () => {
+      this.logTab = "rolls";
+      this.render();
+    });
+    focusTabBtn.addEventListener("click", () => {
+      this.logTab = "focus";
+      this.render();
+    });
+    if (this.logTab === "rolls") {
+      this.renderRollsTab(root, data);
+    } else {
+      this.renderFocusTab(root, data);
+    }
+    const footer = root.createDiv({ cls: "np-modal-footer" });
+    const bottomBack = footer.createEl("button", { cls: "np-btn np-btn-primary", text: tr("backBtn") });
+    bottomBack.addEventListener("click", () => {
+      this.viewMode = "main";
+      this.render();
+    });
+  }
+  renderRollsTab(root, data) {
+    const stats = computeRollStats(data.state.rollHistory);
+    const statsStrip = root.createDiv({ cls: "np-stats-strip" });
+    const c1 = statsStrip.createDiv({ cls: "np-stat-cell" });
+    c1.createDiv({ cls: "np-stat-cell-label", text: tr("statRolls") });
+    c1.createDiv({ cls: "np-stat-cell-val", text: String(stats.totalRolls) });
+    const c2 = statsStrip.createDiv({ cls: "np-stat-cell" });
+    c2.createDiv({ cls: "np-stat-cell-label", text: tr("statWinRate") });
+    c2.createDiv({ cls: "np-stat-cell-val", text: stats.totalRolls > 0 ? `${stats.winRatePct}%` : "—" });
+    const c3 = statsStrip.createDiv({ cls: "np-stat-cell" });
+    c3.createDiv({ cls: "np-stat-cell-label", text: tr("statBestWorst") });
+    const bwText = stats.totalRolls > 0 ? `+${stats.biggestWin} / ${stats.biggestLoss}` : "—";
+    c3.createDiv({ cls: "np-stat-cell-val", text: bwText });
+    const c4 = statsStrip.createDiv({ cls: "np-stat-cell" });
+    c4.createDiv({ cls: "np-stat-cell-label", text: tr("statStreak") });
+    const streakText = stats.currentStreak.type === "win" ? `🔥 W${stats.currentStreak.count}` : stats.currentStreak.type === "loss" ? `❄️ L${stats.currentStreak.count}` : "—";
+    c4.createDiv({ cls: "np-stat-cell-val", text: streakText });
     const chartCard = root.createDiv({ cls: "np-card" });
     chartCard.createDiv({ cls: "np-card-sub np-center", text: tr("leverageTrend") });
     const chartBox = chartCard.createDiv({ cls: "np-trend-box" });
@@ -1425,25 +1829,60 @@ var PomoGameModal = class extends import_obsidian2.Modal {
       const tbody = table.createEl("tbody");
       for (const rec of data.state.rollHistory) {
         const row = tbody.createEl("tr");
-        row.createEl("td", { text: formatRollDate(rec.ts), cls: "np-mono" });
+        row.createEl("td", { text: formatShortDate(rec.ts), cls: "np-mono" });
         row.createEl("td", { text: `${rec.roll} (${rec.multiplier > 0 ? "+" : ""}${rec.multiplier}x)` });
         row.createEl("td", { text: String(rec.bet) });
-        const outTd = row.createEl("td", {
+        row.createEl("td", {
           text: `${rec.appliedDelta >= 0 ? "+" : ""}${rec.appliedDelta}`,
           cls: rec.appliedDelta >= 0 ? "np-pos" : "np-neg"
         });
-        void outTd;
       }
     }
-    const footer = root.createDiv({ cls: "np-modal-footer" });
-    const bottomBack = footer.createEl("button", { cls: "np-btn np-btn-primary", text: tr("backBtn") });
-    bottomBack.addEventListener("click", () => {
-      this.viewMode = "main";
-      this.render();
+  }
+  renderFocusTab(root, data) {
+    const todayStart = /* @__PURE__ */ new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayMs = todayStart.getTime();
+    let todayMins = 0;
+    let todayCoins = 0;
+    let todaySessions = 0;
+    for (const f of data.state.focusHistory) {
+      if (f.ts >= todayMs) {
+        todayMins += f.minutes;
+        todayCoins += f.coins;
+        if (f.completed) todaySessions += 1;
+      }
+    }
+    const summaryCard = root.createDiv({ cls: "np-card np-center" });
+    summaryCard.createDiv({
+      cls: "np-focus-summary",
+      text: tr("todayFocusSummary", { mins: todayMins, coins: todayCoins, sessions: todaySessions })
     });
+    const logCard = root.createDiv({ cls: "np-card" });
+    if (!data.state.focusHistory.length) {
+      logCard.createDiv({ cls: "np-empty-log", text: tr("noFocusYet") });
+    } else {
+      const wrap = logCard.createDiv({ cls: "np-log-scroll" });
+      const table = wrap.createEl("table", { cls: "np-table" });
+      const thead = table.createEl("thead");
+      const hrow = thead.createEl("tr");
+      hrow.createEl("th", { text: tr("colDate") });
+      hrow.createEl("th", { text: tr("colTask") });
+      hrow.createEl("th", { text: tr("colDuration") });
+      hrow.createEl("th", { text: tr("colCoins") });
+      const tbody = table.createEl("tbody");
+      for (const rec of data.state.focusHistory) {
+        const row = tbody.createEl("tr");
+        row.createEl("td", { text: formatShortDate(rec.ts), cls: "np-mono" });
+        const label = rec.label || tr("untitledFocus");
+        row.createEl("td", { text: label.length > 22 ? `${label.slice(0, 21)}…` : label });
+        row.createEl("td", { text: `${rec.minutes}m` });
+        row.createEl("td", { text: `+${rec.coins}`, cls: "np-pos" });
+      }
+    }
   }
 };
-function formatRollDate(ts) {
+function formatShortDate(ts) {
   const d = new Date(ts);
   const yy = String(d.getFullYear()).slice(-2);
   const mm = String(d.getMonth() + 1).padStart(2, "0");
@@ -1453,30 +1892,66 @@ function formatRollDate(ts) {
   return `${yy}/${mm}/${dd} ${hh}:${mi}`;
 }
 
+// src/ui/notify.ts
+function requestDesktopNotificationPermissionIfNeeded(enabled) {
+  if (!enabled || typeof Notification === "undefined") return;
+  try {
+    if (Notification.permission === "default") {
+      void Notification.requestPermission().catch(() => {
+      });
+    }
+  } catch {
+  }
+}
+function sendDesktopNotification(enabled, title, body) {
+  if (!enabled || typeof Notification === "undefined") return;
+  try {
+    if (Notification.permission === "granted") {
+      const n = new Notification(title, { body });
+      n.onclick = () => {
+        try {
+          window.focus();
+        } catch {
+        }
+      };
+    } else if (Notification.permission === "default") {
+      void Notification.requestPermission().then((perm) => {
+        if (perm === "granted") {
+          const n = new Notification(title, { body });
+          n.onclick = () => window.focus();
+        }
+      }).catch(() => {
+      });
+    }
+  } catch {
+  }
+}
+
 // src/ui/status-bar.ts
-var SVG_NS2 = "http://www.w3.org/2000/svg";
-var RING_R = 6;
-var RING_CIRC = 2 * Math.PI * RING_R;
+var SVG_NS3 = "http://www.w3.org/2000/svg";
+var RING_R2 = 6;
+var RING_CIRC2 = 2 * Math.PI * RING_R2;
 var PomoStatusBar = class {
   constructor(containerEl, handlers) {
     this.tooltipAttached = false;
+    this.pulseTimer = null;
     this.rootEl = containerEl;
     this.rootEl.addClass("np-status-pill");
-    const svg = document.createElementNS(SVG_NS2, "svg");
+    const svg = document.createElementNS(SVG_NS3, "svg");
     svg.setAttribute("viewBox", "0 0 16 16");
     svg.setAttribute("class", "np-status-ring");
-    const bgCircle = document.createElementNS(SVG_NS2, "circle");
+    const bgCircle = document.createElementNS(SVG_NS3, "circle");
     bgCircle.setAttribute("cx", "8");
     bgCircle.setAttribute("cy", "8");
-    bgCircle.setAttribute("r", String(RING_R));
+    bgCircle.setAttribute("r", String(RING_R2));
     bgCircle.setAttribute("class", "np-status-ring-bg");
     svg.appendChild(bgCircle);
-    this.ringProgressEl = document.createElementNS(SVG_NS2, "circle");
+    this.ringProgressEl = document.createElementNS(SVG_NS3, "circle");
     this.ringProgressEl.setAttribute("cx", "8");
     this.ringProgressEl.setAttribute("cy", "8");
-    this.ringProgressEl.setAttribute("r", String(RING_R));
-    this.ringProgressEl.setAttribute("stroke-dasharray", RING_CIRC.toFixed(2));
-    this.ringProgressEl.setAttribute("stroke-dashoffset", RING_CIRC.toFixed(2));
+    this.ringProgressEl.setAttribute("r", String(RING_R2));
+    this.ringProgressEl.setAttribute("stroke-dasharray", RING_CIRC2.toFixed(2));
+    this.ringProgressEl.setAttribute("stroke-dashoffset", RING_CIRC2.toFixed(2));
     this.ringProgressEl.setAttribute("class", "np-status-ring-fg");
     svg.appendChild(this.ringProgressEl);
     this.rootEl.appendChild(svg);
@@ -1488,6 +1963,7 @@ var PomoStatusBar = class {
     metaGroup.addEventListener("click", (evt) => {
       evt.preventDefault();
       evt.stopPropagation();
+      this.clearCompletePulse();
       if (evt.shiftKey) {
         handlers.onReset();
       } else {
@@ -1496,6 +1972,7 @@ var PomoStatusBar = class {
     });
     this.rootEl.addEventListener("click", (evt) => {
       evt.preventDefault();
+      this.clearCompletePulse();
       if (evt.metaKey || evt.ctrlKey) {
         handlers.onOpenModal();
       } else if (evt.shiftKey) {
@@ -1506,6 +1983,7 @@ var PomoStatusBar = class {
     });
     this.rootEl.addEventListener("contextmenu", (evt) => {
       evt.preventDefault();
+      this.clearCompletePulse();
       if (evt.ctrlKey || evt.metaKey) {
         handlers.onOpenModal();
       } else {
@@ -1513,8 +1991,22 @@ var PomoStatusBar = class {
       }
     });
   }
+  triggerCompletePulse() {
+    this.clearCompletePulse();
+    this.rootEl.addClass("is-done-pulse");
+    this.pulseTimer = window.setTimeout(() => {
+      this.clearCompletePulse();
+    }, 6e3);
+  }
+  clearCompletePulse() {
+    if (this.pulseTimer !== null) {
+      window.clearTimeout(this.pulseTimer);
+      this.pulseTimer = null;
+    }
+    this.rootEl.removeClass("is-done-pulse");
+  }
   update(data, view) {
-    const dashOffset = RING_CIRC * (1 - Math.min(1, Math.max(0, view.progress)));
+    const dashOffset = RING_CIRC2 * (1 - Math.min(1, Math.max(0, view.progress)));
     this.ringProgressEl.setAttribute("stroke-dashoffset", dashOffset.toFixed(2));
     this.rootEl.toggleClass("is-running", view.status === "running");
     this.rootEl.toggleClass("is-paused", view.status === "paused");
@@ -1541,12 +2033,13 @@ var PomoStatusBar = class {
 };
 
 // src/main.ts
-var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
+var NautilusPomoPlugin = class extends import_obsidian4.Plugin {
   constructor() {
     super(...arguments);
     this.dataModel = createDefaultData();
     this.timer = new PomodoroTimer(25, 5);
     this.statusBar = null;
+    this.floatingPill = null;
     this.activeModal = null;
     this.wasSpiralActive = false;
   }
@@ -1588,6 +2081,13 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
         await this.syncSpiralNow(true);
       }
     });
+    this.addCommand({
+      id: "toggle-floating-timer",
+      name: tr("cmdToggleFloating"),
+      callback: async () => {
+        await this.toggleFloatingWidget();
+      }
+    });
     this.addSettingTab(new NautilusPomoSettingTab(this.app, this));
     this.registerInterval(
       window.setInterval(() => {
@@ -1605,14 +2105,20 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
       if (this.dataModel.settings.dataSource !== "standalone") {
         void this.syncSpiralNow(false);
       }
+      this.syncFloatingPill();
       this.refreshAllUi();
     });
+    this.syncFloatingPill();
     this.refreshAllUi();
   }
   onunload() {
     if (this.activeModal) {
       this.activeModal.close();
       this.activeModal = null;
+    }
+    if (this.floatingPill) {
+      this.floatingPill.destroy();
+      this.floatingPill = null;
     }
   }
   getData() {
@@ -1627,6 +2133,38 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
   }
   isSpiralLinked() {
     return this.isSpiralModeSelected() && getNautilusSpiralApi(this.app) !== null;
+  }
+  getActiveTaskLabel() {
+    if (this.isSpiralLinked()) {
+      const summary = getNautilusSpiralApi(this.app)?.getPomodoroSummary?.(Date.now());
+      return summary?.label || "";
+    }
+    return this.dataModel.state.currentTaskLabel || "";
+  }
+  async toggleFloatingWidget() {
+    this.dataModel.settings.floatingWidget = !this.dataModel.settings.floatingWidget;
+    this.syncFloatingPill();
+    await this.saveAndRefresh();
+  }
+  syncFloatingPill() {
+    if (this.dataModel.settings.floatingWidget) {
+      if (!this.floatingPill) {
+        this.floatingPill = new PomoFloatingPill(this.dataModel.state.floatingPos, {
+          onToggleStartPause: () => this.toggleTimer(),
+          onSwitchPhase: () => this.switchPhase(),
+          onReset: () => this.resetTimer(),
+          onOpenModal: () => this.openGameModal(),
+          onSavePosition: (pos) => {
+            this.dataModel.state.floatingPos = pos;
+            void this.saveData(this.dataModel);
+          }
+        });
+      }
+      this.refreshStatusBar();
+    } else if (this.floatingPill) {
+      this.floatingPill.destroy();
+      this.floatingPill = null;
+    }
   }
   getTimerSnapshot() {
     const api = this.isSpiralModeSelected() ? getNautilusSpiralApi(this.app) : null;
@@ -1669,7 +2207,10 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
       }
       return;
     }
-    this.timer.toggleStartPause(Date.now());
+    const nextStatus = this.timer.toggleStartPause(Date.now());
+    if (nextStatus === "running") {
+      requestDesktopNotificationPermissionIfNeeded(this.dataModel.settings.desktopNotifications);
+    }
     this.refreshAllUi();
   }
   switchPhase() {
@@ -1684,7 +2225,7 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
         completedSession: false
       });
       if (gained > 0) {
-        new import_obsidian3.Notice(tr("partialWorkNotice", { coins: gained }));
+        new import_obsidian4.Notice(tr("partialWorkNotice", { coins: gained }));
         void this.saveData(this.dataModel);
       }
     }
@@ -1699,7 +2240,7 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
         completedSession: false
       });
       if (gained > 0) {
-        new import_obsidian3.Notice(tr("partialWorkNotice", { coins: gained }));
+        new import_obsidian4.Notice(tr("partialWorkNotice", { coins: gained }));
         void this.saveData(this.dataModel);
       }
     }
@@ -1751,16 +2292,24 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
       this.dataModel.state.totalFocusMinutes += delta.focusMinutesDelta;
       this.dataModel.state.tickets += delta.ticketsDelta;
       this.dataModel.state.completedSessions += delta.sessionsDelta;
+      if (delta.focusMinutesDelta > 0) {
+        recordFocusSession(this.dataModel, {
+          minutes: delta.focusMinutesDelta,
+          completedSession: delta.sessionsDelta > 0,
+          label: mode === "spiral-pomodoro" ? "Nautilus Spiral · Pomodoro" : "Nautilus Spiral · Focus",
+          source: mode
+        });
+      }
       await this.saveAndRefresh();
       if (showNotice) {
-        new import_obsidian3.Notice(tr("syncedNotice", { coins: delta.coinsDelta }));
+        new import_obsidian4.Notice(tr("syncedNotice", { coins: delta.coinsDelta }));
       }
       return delta.coinsDelta;
     }
     if (delta.didInitializeBaseline) {
       await this.saveAndRefresh();
     } else if (showNotice) {
-      new import_obsidian3.Notice(tr("nothingNewToSync"));
+      new import_obsidian4.Notice(tr("nothingNewToSync"));
     }
     return 0;
   }
@@ -1785,11 +2334,19 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
       this.dataModel.state.totalFocusMinutes += delta.focusMinutesDelta;
       this.dataModel.state.tickets += delta.ticketsDelta;
       this.dataModel.state.completedSessions += delta.sessionsDelta;
+      if (delta.focusMinutesDelta > 0) {
+        recordFocusSession(this.dataModel, {
+          minutes: delta.focusMinutesDelta,
+          completedSession: delta.sessionsDelta > 0,
+          label: "Nautilus Spiral (Today Import)",
+          source: this.dataModel.settings.dataSource
+        });
+      }
       await this.saveAndRefresh();
-      new import_obsidian3.Notice(tr("importedTodayNotice", { coins: delta.coinsDelta }));
+      new import_obsidian4.Notice(tr("importedTodayNotice", { coins: delta.coinsDelta }));
     } else {
       await this.saveAndRefresh();
-      new import_obsidian3.Notice(tr("nothingNewToSync"));
+      new import_obsidian4.Notice(tr("nothingNewToSync"));
     }
     return delta.coinsDelta;
   }
@@ -1805,25 +2362,47 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
   onTick() {
     if (!this.isSpiralLinked()) {
       this.wasSpiralActive = false;
-      const done = this.timer.tick(Date.now());
+      const nowMs = Date.now();
+      const done = this.timer.tick(nowMs);
       if (done) {
         playCompleteSound(this.dataModel.settings.soundEnabled);
+        this.statusBar?.triggerCompletePulse();
+        this.floatingPill?.triggerCompletePulse();
         if (done.completedPhase === "work") {
           const gained = awardFocus(this.dataModel, {
             minutes: done.elapsedMinutes,
-            completedSession: true
+            completedSession: true,
+            ts: nowMs
           });
-          new import_obsidian3.Notice(tr("pomoWorkDoneNotice", { coins: gained }), 6e3);
+          const msg = tr("pomoWorkDoneNotice", { coins: gained });
+          new import_obsidian4.Notice(msg, 6e3);
+          sendDesktopNotification(this.dataModel.settings.desktopNotifications, tr("pluginName"), msg);
+          if (this.dataModel.settings.writeToDailyNote) {
+            const startMs = nowMs - done.elapsedMinutes * 6e4;
+            const line = formatDailyNoteFocusLine(
+              startMs,
+              nowMs,
+              done.elapsedMinutes,
+              this.dataModel.state.currentTaskLabel
+            );
+            void appendFocusToDailyNote(this.app, line, nowMs).then((ok) => {
+              if (!ok) new import_obsidian4.Notice(tr("dailyNoteMissingNotice"));
+            });
+          }
           void this.saveAndRefresh();
           return;
         } else {
-          new import_obsidian3.Notice(tr("pomoBreakDoneNotice"), 5e3);
+          const msg = tr("pomoBreakDoneNotice");
+          new import_obsidian4.Notice(msg, 5e3);
+          sendDesktopNotification(this.dataModel.settings.desktopNotifications, tr("pluginName"), msg);
         }
       }
     } else {
       const api = getNautilusSpiralApi(this.app);
       const active = Boolean(api?.getPomodoroSummary?.(Date.now()));
       if (this.wasSpiralActive && !active) {
+        this.statusBar?.triggerCompletePulse();
+        this.floatingPill?.triggerCompletePulse();
         void this.syncSpiralNow(true);
       }
       this.wasSpiralActive = active;
@@ -1831,15 +2410,25 @@ var NautilusPomoPlugin = class extends import_obsidian3.Plugin {
     this.refreshStatusBar();
   }
   refreshStatusBar() {
-    if (!this.statusBar) return;
     const snap = this.getTimerSnapshot();
-    this.statusBar.update(this.dataModel, {
-      phase: snap.phase,
-      status: snap.status,
-      remainingMs: snap.remainingMs,
-      progress: snap.progress,
-      isSpiralLinked: this.isSpiralLinked()
-    });
+    if (this.statusBar) {
+      this.statusBar.update(this.dataModel, {
+        phase: snap.phase,
+        status: snap.status,
+        remainingMs: snap.remainingMs,
+        progress: snap.progress,
+        isSpiralLinked: this.isSpiralLinked()
+      });
+    }
+    if (this.floatingPill) {
+      this.floatingPill.update(this.dataModel, {
+        phase: snap.phase,
+        status: snap.status,
+        remainingMs: snap.remainingMs,
+        progress: snap.progress,
+        taskLabel: this.getActiveTaskLabel()
+      });
+    }
   }
   refreshAllUi() {
     this.refreshStatusBar();
@@ -1887,7 +2476,7 @@ function resolveSpiralTodayKey(api) {
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
 }
-var NautilusPomoSettingTab = class extends import_obsidian3.PluginSettingTab {
+var NautilusPomoSettingTab = class extends import_obsidian4.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.confirmReset = false;
@@ -1899,7 +2488,7 @@ var NautilusPomoSettingTab = class extends import_obsidian3.PluginSettingTab {
     this.confirmReset = false;
     const data = this.plugin.getData();
     containerEl.createEl("h2", { text: tr("settingsTitle") });
-    new import_obsidian3.Setting(containerEl).setName(tr("settingDataSource")).setDesc(tr("settingDataSourceDesc")).addDropdown(
+    new import_obsidian4.Setting(containerEl).setName(tr("settingDataSource")).setDesc(tr("settingDataSourceDesc")).addDropdown(
       (dd) => dd.addOption("standalone", tr("optStandalone")).addOption("spiral-pomodoro", tr("optSpiralPomo")).addOption("spiral-all", tr("optSpiralAll")).setValue(data.settings.dataSource).onChange(async (val) => {
         const prev = data.settings.dataSource;
         const next = val;
@@ -1922,25 +2511,25 @@ var NautilusPomoSettingTab = class extends import_obsidian3.PluginSettingTab {
       })
     );
     if (data.settings.dataSource !== "standalone" && this.plugin.isSpiralLinked()) {
-      new import_obsidian3.Setting(containerEl).setName(tr("settingImportToday")).setDesc(tr("settingImportTodayDesc")).addButton(
+      new import_obsidian4.Setting(containerEl).setName(tr("settingImportToday")).setDesc(tr("settingImportTodayDesc")).addButton(
         (btn) => btn.setButtonText(tr("btnImportToday")).onClick(async () => {
           await this.plugin.importSpiralToday();
         })
       );
     }
-    new import_obsidian3.Setting(containerEl).setName(tr("settingGameMode")).setDesc(tr("settingGameModeDesc")).addDropdown(
+    new import_obsidian4.Setting(containerEl).setName(tr("settingGameMode")).setDesc(tr("settingGameModeDesc")).addDropdown(
       (dd) => dd.addOption("balanced", tr("optBalanced")).addOption("classic", tr("optClassic")).setValue(data.settings.gameMode).onChange(async (val) => {
         data.settings.gameMode = val;
         await this.plugin.saveAndRefresh();
       })
     );
-    new import_obsidian3.Setting(containerEl).setName(tr("settingRankTheme")).setDesc(tr("settingRankThemeDesc")).addDropdown(
+    new import_obsidian4.Setting(containerEl).setName(tr("settingRankTheme")).setDesc(tr("settingRankThemeDesc")).addDropdown(
       (dd) => dd.addOption("classic", tr("optThemeClassic")).addOption("minimalist", tr("optThemeMinimalist")).setValue(data.settings.rankTheme).onChange(async (val) => {
         data.settings.rankTheme = val;
         await this.plugin.saveAndRefresh();
       })
     );
-    new import_obsidian3.Setting(containerEl).setName(tr("settingWorkMin")).addText(
+    new import_obsidian4.Setting(containerEl).setName(tr("settingWorkMin")).addText(
       (txt) => txt.setValue(String(data.settings.workMinutes)).onChange(async (val) => {
         const trimmed = val.trim();
         if (!/^\d+$/.test(trimmed)) return;
@@ -1950,7 +2539,7 @@ var NautilusPomoSettingTab = class extends import_obsidian3.PluginSettingTab {
         await this.plugin.updateDurations(n, data.settings.breakMinutes);
       })
     );
-    new import_obsidian3.Setting(containerEl).setName(tr("settingBreakMin")).addText(
+    new import_obsidian4.Setting(containerEl).setName(tr("settingBreakMin")).addText(
       (txt) => txt.setValue(String(data.settings.breakMinutes)).onChange(async (val) => {
         const trimmed = val.trim();
         if (!/^\d+$/.test(trimmed)) return;
@@ -1960,19 +2549,39 @@ var NautilusPomoSettingTab = class extends import_obsidian3.PluginSettingTab {
         await this.plugin.updateDurations(data.settings.workMinutes, n);
       })
     );
-    new import_obsidian3.Setting(containerEl).setName(tr("settingSound")).setDesc(tr("settingSoundDesc")).addToggle(
+    new import_obsidian4.Setting(containerEl).setName(tr("settingSound")).setDesc(tr("settingSoundDesc")).addToggle(
       (tog) => tog.setValue(data.settings.soundEnabled).onChange(async (val) => {
         data.settings.soundEnabled = val;
         await this.plugin.saveAndRefresh();
       })
     );
-    new import_obsidian3.Setting(containerEl).setName(tr("settingShowRank")).setDesc(tr("settingShowRankDesc")).addToggle(
+    new import_obsidian4.Setting(containerEl).setName(tr("settingDesktopNotify")).setDesc(tr("settingDesktopNotifyDesc")).addToggle(
+      (tog) => tog.setValue(data.settings.desktopNotifications).onChange(async (val) => {
+        data.settings.desktopNotifications = val;
+        if (val) requestDesktopNotificationPermissionIfNeeded(true);
+        await this.plugin.saveAndRefresh();
+      })
+    );
+    new import_obsidian4.Setting(containerEl).setName(tr("settingShowRank")).setDesc(tr("settingShowRankDesc")).addToggle(
       (tog) => tog.setValue(data.settings.showRankInStatusBar).onChange(async (val) => {
         data.settings.showRankInStatusBar = val;
         await this.plugin.saveAndRefresh();
       })
     );
-    new import_obsidian3.Setting(containerEl).setName(tr("settingResetData")).setDesc(tr("settingResetDataDesc")).addButton((btn) => {
+    new import_obsidian4.Setting(containerEl).setName(tr("settingFloatingWidget")).setDesc(tr("settingFloatingWidgetDesc")).addToggle(
+      (tog) => tog.setValue(data.settings.floatingWidget).onChange(async (val) => {
+        data.settings.floatingWidget = val;
+        this.plugin.syncFloatingPill();
+        await this.plugin.saveAndRefresh();
+      })
+    );
+    new import_obsidian4.Setting(containerEl).setName(tr("settingWriteDailyNote")).setDesc(tr("settingWriteDailyNoteDesc")).addToggle(
+      (tog) => tog.setValue(data.settings.writeToDailyNote).onChange(async (val) => {
+        data.settings.writeToDailyNote = val;
+        await this.plugin.saveAndRefresh();
+      })
+    );
+    new import_obsidian4.Setting(containerEl).setName(tr("settingResetData")).setDesc(tr("settingResetDataDesc")).addButton((btn) => {
       btn.setWarning().setButtonText(tr("btnResetData")).onClick(async () => {
         if (!this.confirmReset) {
           this.confirmReset = true;
@@ -1981,7 +2590,7 @@ var NautilusPomoSettingTab = class extends import_obsidian3.PluginSettingTab {
         }
         this.confirmReset = false;
         await this.plugin.resetSaveData();
-        new import_obsidian3.Notice(tr("resetDoneNotice"));
+        new import_obsidian4.Notice(tr("resetDoneNotice"));
         this.display();
       });
     });
